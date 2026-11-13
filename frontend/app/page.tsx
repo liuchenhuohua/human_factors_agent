@@ -416,6 +416,78 @@ type DatasetRegistry = {
   active_dataset_id: string | null;
 };
 
+type AnalysisStatus = "pending_review" | "approved" | "needs_revision" | "stale";
+type AnalysisTestType = "welch_t" | "paired_t" | "one_way_anova" | "pearson_correlation";
+
+type AnalysisPlanContent = {
+  test_type: AnalysisTestType;
+  outcome_field: string;
+  group_field: string | null;
+  subject_field: string;
+  predictor_field: string | null;
+  group_values: string[];
+  alpha: number;
+  alternative: "two-sided" | "less" | "greater";
+  aggregation: "subject_condition_mean" | "subject_mean";
+  rationale: string;
+  assumptions_to_check: string[];
+  missing_data_strategy: "complete_case";
+  multiplicity_strategy: string;
+};
+
+type StatisticalAnalysisPlan = AnalysisPlanContent & {
+  id: string;
+  status: AnalysisStatus;
+  reviewer_note: string | null;
+};
+
+type AnalysisResult = {
+  id: string;
+  descriptives: Array<{
+    group: string;
+    n: number;
+    mean: number;
+    standard_deviation: number | null;
+    median: number;
+    minimum: number;
+    maximum: number;
+  }>;
+  diagnostics: Array<{
+    name: string;
+    statistic: number | null;
+    p_value: number | null;
+    passed: boolean | null;
+    interpretation: string;
+  }>;
+  test_result: {
+    test_name: string;
+    statistic_name: string;
+    statistic: number;
+    p_value: number;
+    degrees_of_freedom: number[];
+    estimate_name: string;
+    estimate: number;
+    confidence_level: number | null;
+    confidence_interval: number[] | null;
+    effect_size_name: string;
+    effect_size: number;
+    significant: boolean;
+    conclusion: string;
+  };
+  rows_read: number;
+  observations_analyzed: number;
+  analysis_code_version: string;
+  package_versions: Record<string, string>;
+  status: AnalysisStatus;
+  reviewer_note: string | null;
+};
+
+type AnalysisWorkspace = {
+  project_id: string;
+  plan: StatisticalAnalysisPlan | null;
+  result: AnalysisResult | null;
+};
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export default function Home() {
@@ -424,6 +496,7 @@ export default function Home() {
   const [experimentPlan, setExperimentPlan] = useState<ExperimentPlan | null>(null);
   const [preparation, setPreparation] = useState<StudyPreparation | null>(null);
   const [datasetRegistry, setDatasetRegistry] = useState<DatasetRegistry | null>(null);
+  const [analysisWorkspace, setAnalysisWorkspace] = useState<AnalysisWorkspace | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [revisionFeedback, setRevisionFeedback] = useState("");
   const [editing, setEditing] = useState(false);
@@ -463,6 +536,7 @@ export default function Home() {
     setExperimentPlan(null);
     setPreparation(null);
     setDatasetRegistry(null);
+    setAnalysisWorkspace(null);
     await requestProject("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -814,11 +888,14 @@ export default function Home() {
     note: string,
   ) {
     if (!project) return;
-    await requestDatasets(`/api/projects/${project.id}/datasets/${datasetId}`, {
+    const updated = await requestDatasets(`/api/projects/${project.id}/datasets/${datasetId}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, note: note.trim() || null }),
     });
+    if (updated && analysisWorkspace) {
+      await requestAnalysis(`/api/projects/${project.id}/analysis`);
+    }
   }
 
   async function downloadDatasetSource(dataset: DatasetVersion) {
@@ -845,6 +922,65 @@ export default function Home() {
     } finally {
       setLoading(false);
     }
+  }
+
+  async function requestAnalysis(path: string, init?: RequestInit) {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${apiBase}${path}`, init);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "统计分析请求失败。");
+      }
+      const updated: AnalysisWorkspace = await response.json();
+      setAnalysisWorkspace(updated);
+      return updated;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateAnalysisPlan() {
+    if (!project) return;
+    await requestAnalysis(`/api/projects/${project.id}/analysis/plan`, {
+      method: "POST",
+    });
+  }
+
+  async function reviewAnalysisPlan(
+    content: AnalysisPlanContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) {
+    if (!project) return;
+    await requestAnalysis(`/api/projects/${project.id}/analysis/plan`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, status, note: note.trim() || null }),
+    });
+  }
+
+  async function executeAnalysis() {
+    if (!project) return;
+    await requestAnalysis(`/api/projects/${project.id}/analysis/run`, {
+      method: "POST",
+    });
+  }
+
+  async function reviewAnalysisResult(
+    status: "approved" | "needs_revision",
+    note: string,
+  ) {
+    if (!project) return;
+    await requestAnalysis(`/api/projects/${project.id}/analysis/result`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status, note: note.trim() || null }),
+    });
   }
 
   return (
@@ -919,7 +1055,9 @@ export default function Home() {
             <div>
               <span className="section-kicker">Agent 产物</span>
               <h2>
-                {datasetRegistry
+                {analysisWorkspace
+                  ? "统计执行与结果"
+                  : datasetRegistry
                   ? "数据质量与版本"
                   : preparation
                   ? "功效分析与数据契约"
@@ -1078,6 +1216,18 @@ export default function Home() {
               onUpload={uploadDataset}
               onReview={reviewDataset}
               onDownload={downloadDatasetSource}
+            />
+          )}
+
+          {datasetRegistry?.active_dataset_id && preparation?.data_contract && (
+            <AnalysisPanel
+              workspace={analysisWorkspace}
+              contract={preparation.data_contract}
+              loading={loading}
+              onGenerate={generateAnalysisPlan}
+              onReviewPlan={reviewAnalysisPlan}
+              onExecute={executeAnalysis}
+              onReviewResult={reviewAnalysisResult}
             />
           )}
 
@@ -3504,6 +3654,308 @@ function datasetStatusLabel(status: DatasetStatus) {
     needs_revision: "需修订",
     stale: "已过期",
   }[status];
+}
+
+function AnalysisPanel({
+  workspace,
+  contract,
+  loading,
+  onGenerate,
+  onReviewPlan,
+  onExecute,
+  onReviewResult,
+}: {
+  workspace: AnalysisWorkspace | null;
+  contract: DataContract;
+  loading: boolean;
+  onGenerate: () => void;
+  onReviewPlan: (
+    content: AnalysisPlanContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  onExecute: () => void;
+  onReviewResult: (status: "approved" | "needs_revision", note: string) => void;
+}) {
+  return (
+    <section className="analysis-panel">
+      <div className="section-action-heading">
+        <div>
+          <span className="section-kicker">确定性统计执行</span>
+          <h3>分析计划与统计结果</h3>
+          <p>统计数值由版本化代码计算；计划和结果分别需要人工复核。</p>
+        </div>
+        {!workspace?.plan && (
+          <button disabled={loading} onClick={onGenerate}>生成分析计划</button>
+        )}
+      </div>
+      {!workspace?.plan && (
+        <div className="dataset-empty">
+          <strong>分析就绪数据集已锁定</strong>
+          <p>下一步将把实验假设、功效分析参数和数据字段映射为可执行计划。</p>
+        </div>
+      )}
+      {workspace?.plan && (
+        <AnalysisPlanEditor
+          key={workspace.plan.id}
+          plan={workspace.plan}
+          contract={contract}
+          loading={loading}
+          onReview={onReviewPlan}
+          onExecute={onExecute}
+        />
+      )}
+      {workspace?.result && (
+        <AnalysisResultPanel
+          result={workspace.result}
+          loading={loading}
+          onReview={onReviewResult}
+        />
+      )}
+    </section>
+  );
+}
+
+function AnalysisPlanEditor({
+  plan,
+  contract,
+  loading,
+  onReview,
+  onExecute,
+}: {
+  plan: StatisticalAnalysisPlan;
+  contract: DataContract;
+  loading: boolean;
+  onReview: (
+    content: AnalysisPlanContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  onExecute: () => void;
+}) {
+  const [content, setContent] = useState<AnalysisPlanContent>({
+    test_type: plan.test_type,
+    outcome_field: plan.outcome_field,
+    group_field: plan.group_field,
+    subject_field: plan.subject_field,
+    predictor_field: plan.predictor_field,
+    group_values: plan.group_values,
+    alpha: plan.alpha,
+    alternative: plan.alternative,
+    aggregation: plan.aggregation,
+    rationale: plan.rationale,
+    assumptions_to_check: plan.assumptions_to_check,
+    missing_data_strategy: plan.missing_data_strategy,
+    multiplicity_strategy: plan.multiplicity_strategy,
+  });
+  const [note, setNote] = useState(plan.reviewer_note ?? "");
+  const numericFields = contract.fields.filter((field) => ["integer", "float"].includes(field.data_type));
+  const categoryFields = contract.fields.filter((field) => field.data_type === "category");
+  const isCorrelation = content.test_type === "pearson_correlation";
+  return (
+    <div className="analysis-plan-card">
+      <div className="dataset-version-heading">
+        <div>
+          <h4>统计分析计划</h4>
+          <small>执行前请核对分析单位、字段映射、检验方向和缺失数据策略。</small>
+        </div>
+        <span className={`analysis-status ${plan.status}`}>{analysisStatusLabel(plan.status)}</span>
+      </div>
+      {plan.status === "stale" && <div className="approval-readiness">实验、契约或活动数据集已变化，请重新生成计划。</div>}
+      <div className="power-grid">
+        <label>
+          统计检验
+          <select
+            value={content.test_type}
+            onChange={(event) => {
+              const testType = event.target.value as AnalysisTestType;
+              const correlation = testType === "pearson_correlation";
+              setContent((current) => ({
+                ...current,
+                test_type: testType,
+                group_field: correlation ? null : current.group_field ?? categoryFields[0]?.key ?? null,
+                group_values: correlation ? [] : current.group_values,
+                predictor_field: correlation ? current.predictor_field ?? numericFields.find((field) => field.key !== current.outcome_field)?.key ?? null : null,
+                aggregation: correlation ? "subject_mean" : "subject_condition_mean",
+                alternative: testType === "one_way_anova" ? "two-sided" : current.alternative,
+              }));
+            }}
+          >
+            <option value="welch_t">Welch 独立样本 t</option>
+            <option value="paired_t">配对样本 t</option>
+            <option value="one_way_anova">单因素 ANOVA</option>
+            <option value="pearson_correlation">Pearson 相关</option>
+          </select>
+        </label>
+        <label>
+          结局字段
+          <select value={content.outcome_field} onChange={(event) => setContent((current) => ({ ...current, outcome_field: event.target.value }))}>
+            {numericFields.map((field) => <option value={field.key} key={field.key}>{field.key} · {field.label}</option>)}
+          </select>
+        </label>
+        <label>
+          参与者字段
+          <select value={content.subject_field} onChange={(event) => setContent((current) => ({ ...current, subject_field: event.target.value }))}>
+            {contract.fields.map((field) => <option value={field.key} key={field.key}>{field.key} · {field.label}</option>)}
+          </select>
+        </label>
+        {!isCorrelation && (
+          <label>
+            分组字段
+            <select value={content.group_field ?? ""} onChange={(event) => setContent((current) => ({ ...current, group_field: event.target.value }))}>
+              {categoryFields.map((field) => <option value={field.key} key={field.key}>{field.key} · {field.label}</option>)}
+            </select>
+          </label>
+        )}
+        {isCorrelation && (
+          <label>
+            预测字段
+            <select value={content.predictor_field ?? ""} onChange={(event) => setContent((current) => ({ ...current, predictor_field: event.target.value }))}>
+              {numericFields.filter((field) => field.key !== content.outcome_field).map((field) => <option value={field.key} key={field.key}>{field.key} · {field.label}</option>)}
+            </select>
+          </label>
+        )}
+        <label>
+          α
+          <input type="number" min={0.001} max={0.2} step={0.001} value={content.alpha} onChange={(event) => setContent((current) => ({ ...current, alpha: Number(event.target.value) }))} />
+        </label>
+        <label>
+          检验方向
+          <select disabled={content.test_type === "one_way_anova"} value={content.alternative} onChange={(event) => setContent((current) => ({ ...current, alternative: event.target.value as AnalysisPlanContent["alternative"] }))}>
+            <option value="two-sided">双侧</option>
+            <option value="less">较小</option>
+            <option value="greater">较大</option>
+          </select>
+        </label>
+      </div>
+      {!isCorrelation && (
+        <StringListField label="纳入组别" value={content.group_values} onChange={(value) => setContent((current) => ({ ...current, group_values: value }))} />
+      )}
+      <label>
+        分析单位与聚合
+        <select value={content.aggregation} onChange={(event) => setContent((current) => ({ ...current, aggregation: event.target.value as AnalysisPlanContent["aggregation"] }))}>
+          <option value="subject_condition_mean">按参与者 × 条件聚合均值</option>
+          <option value="subject_mean">按参与者聚合均值</option>
+        </select>
+      </label>
+      <label>
+        选择依据
+        <textarea rows={3} value={content.rationale} onChange={(event) => setContent((current) => ({ ...current, rationale: event.target.value }))} />
+      </label>
+      <StringListField label="需检查的假设" value={content.assumptions_to_check} onChange={(value) => setContent((current) => ({ ...current, assumptions_to_check: value }))} />
+      <div className="field-grid">
+        <label>
+          缺失数据策略
+          <select value={content.missing_data_strategy} onChange={(event) => setContent((current) => ({ ...current, missing_data_strategy: event.target.value as AnalysisPlanContent["missing_data_strategy"] }))}>
+            <option value="complete_case">完整案例分析</option>
+          </select>
+        </label>
+        <label>
+          多重比较策略
+          <textarea rows={2} value={content.multiplicity_strategy} onChange={(event) => setContent((current) => ({ ...current, multiplicity_strategy: event.target.value }))} />
+        </label>
+      </div>
+      <label>
+        计划复核备注
+        <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="analysis-actions">
+        <button disabled={loading || note.trim().length < 3 || plan.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
+        <button className="approve-analysis" disabled={loading || plan.status === "stale"} onClick={() => onReview(content, "approved", note)}>批准分析计划</button>
+        {plan.status === "approved" && <button className="run-analysis" disabled={loading} onClick={onExecute}>运行确定性分析</button>}
+      </div>
+    </div>
+  );
+}
+
+function AnalysisResultPanel({
+  result,
+  loading,
+  onReview,
+}: {
+  result: AnalysisResult;
+  loading: boolean;
+  onReview: (status: "approved" | "needs_revision", note: string) => void;
+}) {
+  const [note, setNote] = useState(result.reviewer_note ?? "");
+  const test = result.test_result;
+  return (
+    <div className="analysis-result-card">
+      <div className="dataset-version-heading">
+        <div>
+          <h4>统计结果</h4>
+          <small>{result.analysis_code_version} · {Object.entries(result.package_versions).map(([name, version]) => `${name} ${version}`).join(" · ")}</small>
+        </div>
+        <span className={`analysis-status ${result.status}`}>{analysisStatusLabel(result.status)}</span>
+      </div>
+      {result.status === "stale" && <div className="approval-readiness">分析来源已经变化，请使用新计划重新运行。</div>}
+      <div className="analysis-headline">
+        <div><span>检验</span><strong>{test.test_name}</strong></div>
+        <div><span>{test.statistic_name}</span><strong>{formatStatistic(test.statistic)}</strong></div>
+        <div><span>p 值</span><strong>{formatPValue(test.p_value)}</strong></div>
+        <div><span>{test.effect_size_name}</span><strong>{formatStatistic(test.effect_size)}</strong></div>
+      </div>
+      <p className={`analysis-conclusion ${test.significant ? "significant" : ""}`}>{test.conclusion}</p>
+      <div className="matrix-scroll">
+        <table className="quality-table">
+          <thead><tr><th>组别/变量</th><th>N</th><th>均值</th><th>标准差</th><th>中位数</th><th>范围</th></tr></thead>
+          <tbody>
+            {result.descriptives.map((item) => (
+              <tr key={item.group}>
+                <td>{item.group}</td><td>{item.n}</td><td>{formatStatistic(item.mean)}</td>
+                <td>{item.standard_deviation === null ? "—" : formatStatistic(item.standard_deviation)}</td>
+                <td>{formatStatistic(item.median)}</td><td>{formatStatistic(item.minimum)} – {formatStatistic(item.maximum)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="diagnostic-list">
+        <h4>假设与数据诊断</h4>
+        {result.diagnostics.map((diagnostic) => (
+          <div className={`diagnostic ${diagnostic.passed === false ? "concern" : diagnostic.passed === true ? "passed" : "unknown"}`} key={diagnostic.name}>
+            <strong>{diagnostic.name}</strong>
+            <span>{diagnostic.interpretation}</span>
+            <small>
+              {diagnostic.statistic === null ? "" : `统计量 ${formatStatistic(diagnostic.statistic)}`}
+              {diagnostic.p_value === null ? "" : ` · p=${formatPValue(diagnostic.p_value)}`}
+            </small>
+          </div>
+        ))}
+      </div>
+      <div className="analysis-provenance">
+        读取 {result.rows_read} 行，分析 {result.observations_analyzed} 个参与者级观测；
+        {test.confidence_interval ? ` ${Math.round((test.confidence_level ?? 0.95) * 100)}% CI ${test.confidence_interval.map(formatStatistic).join(" 至 ")}` : " 当前检验不提供区间估计"}。
+      </div>
+      <label>
+        结果复核备注
+        <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="analysis-actions">
+        <button disabled={loading || note.trim().length < 3 || result.status === "stale"} onClick={() => onReview("needs_revision", note)}>标记需修订</button>
+        <button className="approve-analysis" disabled={loading || result.status === "stale"} onClick={() => onReview("approved", note)}>批准统计结果</button>
+      </div>
+    </div>
+  );
+}
+
+function analysisStatusLabel(status: AnalysisStatus) {
+  return {
+    pending_review: "待复核",
+    approved: "已批准",
+    needs_revision: "需修订",
+    stale: "已过期",
+  }[status];
+}
+
+function formatStatistic(value: number) {
+  return Math.abs(value) >= 1000 || (Math.abs(value) > 0 && Math.abs(value) < 0.001)
+    ? value.toExponential(3)
+    : value.toFixed(3);
+}
+
+function formatPValue(value: number) {
+  return value < 0.0001 ? value.toExponential(2) : value.toFixed(4);
 }
 
 function ArtifactList({

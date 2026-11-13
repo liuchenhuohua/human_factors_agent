@@ -233,8 +233,40 @@ DatasetWorkflow.upload
 才成为 `analysis_ready`。数据契约内容变化或失效时，相关数据集被标记为 `stale`，活动
 数据集引用同时清除，但不可变原始文件仍可下载用于审计。
 
+## 统计执行与结果审批
+
+```text
+已批准 ExperimentPlan + PowerAnalysis + DataContract
+                        + analysis_ready DatasetVersion
+   |
+   v
+生成 StatisticalAnalysisPlan
+   |── 字段、组别、方向、α
+   |── 参与者级聚合与完整案例策略
+   └── 人工编辑和批准
+           |
+           v
+ScipyAnalysisEngine
+   |── 描述统计
+   |── Welch t / paired t / one-way ANOVA / Pearson r
+   |── Hedges' g / Cohen's dz / η² / Pearson's r
+   |── 95% CI、Shapiro-Wilk、Brown-Forsythe、配对/独立性
+   v
+AnalysisResult ── 人工结果审批
+```
+
+`AnalysisWorkflow` 对调用方只暴露生成计划、审核计划、执行和审核结果。计划默认继承已批准
+功效分析的检验类型、方向和 α，并把数据契约中的参与者、条件、数值型结局映射为字段。
+聚合方式和缺失策略不是自由文本：首版只允许参与者级均值和完整案例分析，保证审核计划
+描述与实际代码一致。
+
+`ScipyAnalysisEngine` 在参与者层级执行统计，避免把重复试次误当独立样本。独立样本使用
+Welch t，配对样本仅使用两个条件均完整的参与者，ANOVA 保留方差齐性诊断；诊断只提示
+风险，不在观察数据后自动更换预先批准的方法。结果保存数据集 SHA-256、计划内容哈希、
+分析代码版本和 NumPy/SciPy 版本。活动数据集、契约或实验方案变化时，计划与结果自动失效。
+
 ## 下一模块
 
-下一切片将根据已批准实验方案和分析就绪数据集生成可审核的统计执行计划，确定性运行
-描述统计、假设检验、效应量与诊断，并把每个结论绑定到数据版本和分析代码版本。
+下一切片将把已批准证据综合、实验方案和统计结果汇总为可审核的人因结论与建议，明确
+证据强度、实际意义、适用边界、风险优先级和可执行的设计改进措施。
 

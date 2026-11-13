@@ -27,6 +27,7 @@ from app.adapters.data_contract_builder import (
     RuleBasedDataContractBuilder,
 )
 from app.adapters.csv_dataset_validator import CsvDatasetValidator
+from app.adapters.scipy_analysis_engine import ScipyAnalysisEngine
 from app.adapters.evidence_extractor import (
     OpenAIEvidenceExtractor,
     RuleBasedEvidenceExtractor,
@@ -38,6 +39,7 @@ from app.adapters.pypdf_parser import PypdfTextExtractor
 from app.adapters.power_calculator import StatsmodelsPowerCalculator
 from app.adapters.sqlite_evidence_store import SQLiteEvidenceStore
 from app.adapters.sqlite_dataset_store import SQLiteDatasetStore
+from app.adapters.sqlite_analysis_store import SQLiteAnalysisStore
 from app.adapters.sqlite_experiment_store import SQLiteExperimentStore
 from app.adapters.sqlite_project_store import SQLiteProjectStore
 from app.adapters.sqlite_preparation_store import SQLitePreparationStore
@@ -45,11 +47,13 @@ from app.config import Settings, settings
 from app.domain.ports import ProblemFramer
 from app.transport.evidence_http import create_evidence_router
 from app.transport.dataset_http import create_dataset_router
+from app.transport.analysis_http import create_analysis_router
 from app.transport.experiment_http import create_experiment_router
 from app.transport.preparation_http import create_preparation_router
 from app.transport.http import create_router
 from app.workflows.evidence_workflow import EvidenceWorkflow
 from app.workflows.dataset_workflow import DatasetWorkflow
+from app.workflows.analysis_workflow import AnalysisWorkflow
 from app.workflows.experiment_workflow import ExperimentWorkflow
 from app.workflows.preparation_workflow import PreparationWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
@@ -75,6 +79,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     experiment_store = SQLiteExperimentStore(app_settings.database_path)
     preparation_store = SQLitePreparationStore(app_settings.database_path)
     dataset_store = SQLiteDatasetStore(app_settings.database_path)
+    analysis_store = SQLiteAnalysisStore(app_settings.database_path)
     checkpoint_connection = sqlite3.connect(
         app_settings.checkpoint_database_path,
         check_same_thread=False,
@@ -145,6 +150,13 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         preparation_workflow,
         max_upload_bytes=app_settings.max_csv_upload_mb * 1024 * 1024,
     )
+    analysis_workflow = AnalysisWorkflow(
+        ScipyAnalysisEngine(),
+        analysis_store,
+        experiment_store,
+        preparation_workflow,
+        dataset_workflow,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -156,7 +168,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.8.0",
+        version="0.9.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -177,6 +189,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         create_preparation_router(preparation_workflow), prefix="/api"
     )
     application.include_router(create_dataset_router(dataset_workflow), prefix="/api")
+    application.include_router(create_analysis_router(analysis_workflow), prefix="/api")
     return application
 
 
