@@ -9,6 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.adapters.openai_problem_framer import OpenAIProblemFramer
+from app.adapters.decision_package_exporter import DecisionPackageExporter
 from app.adapters.openai_responses import OpenAIResponsesGenerator
 from app.adapters.crossref_search import CrossrefLiteratureSearch
 from app.adapters.evidence_planner import OpenAIEvidencePlanner, RuleBasedEvidencePlanner
@@ -57,6 +58,7 @@ from app.transport.recommendation_http import create_recommendation_router
 from app.transport.experiment_http import create_experiment_router
 from app.transport.preparation_http import create_preparation_router
 from app.transport.http import create_router
+from app.transport.workspace_http import create_workspace_router
 from app.workflows.evidence_workflow import EvidenceWorkflow
 from app.workflows.dataset_workflow import DatasetWorkflow
 from app.workflows.analysis_workflow import AnalysisWorkflow
@@ -64,6 +66,7 @@ from app.workflows.recommendation_workflow import RecommendationWorkflow
 from app.workflows.experiment_workflow import ExperimentWorkflow
 from app.workflows.preparation_workflow import PreparationWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
+from app.workflows.workspace_workflow import ProjectWorkspaceWorkflow
 
 
 def build_problem_framer(
@@ -177,6 +180,15 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         experiment_store,
         analysis_workflow,
     )
+    workspace_workflow = ProjectWorkspaceWorkflow(
+        workflow,
+        evidence_workflow,
+        experiment_workflow,
+        preparation_workflow,
+        dataset_workflow,
+        analysis_workflow,
+        recommendation_workflow,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -188,7 +200,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.10.0",
+        version="0.11.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -212,6 +224,10 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     application.include_router(create_analysis_router(analysis_workflow), prefix="/api")
     application.include_router(
         create_recommendation_router(recommendation_workflow), prefix="/api"
+    )
+    application.include_router(
+        create_workspace_router(workspace_workflow, DecisionPackageExporter()),
+        prefix="/api",
     )
     return application
 

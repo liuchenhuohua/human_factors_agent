@@ -12,6 +12,7 @@ node_modules/
 .next/
 dist/
 coverage/
+.artifact-qa/
 data/uploads/
 data/datasets/
 

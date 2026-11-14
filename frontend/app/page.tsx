@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useState, type ReactNode } from "react";
+import { FormEvent, useEffect, useState, type ReactNode } from "react";
 
 type ProjectStage =
   | "intake"
@@ -537,6 +537,27 @@ type RecommendationReport = RecommendationReportContent & {
   reviewer_note: string | null;
 };
 
+type ProjectSummary = {
+  id: string;
+  name: string;
+  stage: ProjectStage;
+  current_step: string;
+  completion_percent: number;
+  final_report_status: RecommendationStatus | null;
+  updated_at: string;
+};
+
+type ProjectWorkspaceSnapshot = {
+  project: Project;
+  evidence: EvidenceReview | null;
+  experiment_plan: ExperimentPlan | null;
+  preparation: StudyPreparation | null;
+  datasets: DatasetRegistry | null;
+  analysis: AnalysisWorkspace | null;
+  recommendation_report: RecommendationReport | null;
+  retrieved_at: string;
+};
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export default function Home() {
@@ -547,11 +568,89 @@ export default function Home() {
   const [datasetRegistry, setDatasetRegistry] = useState<DatasetRegistry | null>(null);
   const [analysisWorkspace, setAnalysisWorkspace] = useState<AnalysisWorkspace | null>(null);
   const [recommendationReport, setRecommendationReport] = useState<RecommendationReport | null>(null);
+  const [projectSummaries, setProjectSummaries] = useState<ProjectSummary[]>([]);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [revisionFeedback, setRevisionFeedback] = useState("");
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetch(`${apiBase}/api/workspaces`)
+      .then(async (response) => {
+        if (!response.ok) throw new Error("历史项目读取失败。");
+        return (await response.json()) as ProjectSummary[];
+      })
+      .then((summaries) => {
+        if (active) setProjectSummaries(summaries);
+      })
+      .catch(() => {
+        if (active) setProjectSummaries([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  async function refreshWorkspaces() {
+    const response = await fetch(`${apiBase}/api/workspaces`);
+    if (response.ok) {
+      setProjectSummaries((await response.json()) as ProjectSummary[]);
+    }
+  }
+
+  async function loadWorkspace(projectId: string) {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${apiBase}/api/projects/${projectId}/workspace`);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "项目恢复失败。");
+      }
+      const workspace = (await response.json()) as ProjectWorkspaceSnapshot;
+      setProject(workspace.project);
+      setEvidence(workspace.evidence);
+      setExperimentPlan(workspace.experiment_plan);
+      setPreparation(workspace.preparation);
+      setDatasetRegistry(workspace.datasets);
+      setAnalysisWorkspace(workspace.analysis);
+      setRecommendationReport(workspace.recommendation_report);
+      setAnswers(workspace.project.clarification_answers);
+      setEditing(false);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function downloadDecisionPackage(format: "docx" | "pdf" | "json") {
+    if (!project) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(
+        `${apiBase}/api/projects/${project.id}/decision-package.${format}`,
+      );
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "决策包导出失败。");
+      }
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `human-factors-${project.id}-decision-package.${format}`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+    } finally {
+      setLoading(false);
+    }
+  }
 
   async function requestProject(path: string, init?: RequestInit) {
     setLoading(true);
@@ -588,7 +687,7 @@ export default function Home() {
     setDatasetRegistry(null);
     setAnalysisWorkspace(null);
     setRecommendationReport(null);
-    await requestProject("/api/projects", {
+    const created = await requestProject("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -599,6 +698,7 @@ export default function Home() {
         constraints,
       }),
     });
+    if (created) await refreshWorkspaces();
   }
 
   async function submitClarifications(event: FormEvent<HTMLFormElement>) {
@@ -1070,11 +1170,12 @@ export default function Home() {
     note: string,
   ) {
     if (!project) return;
-    await requestRecommendations(`/api/projects/${project.id}/recommendations`, {
+    const updated = await requestRecommendations(`/api/projects/${project.id}/recommendations`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ content, status, note: note.trim() || null }),
     });
+    if (updated) await refreshWorkspaces();
   }
 
   return (
@@ -1090,6 +1191,13 @@ export default function Home() {
           证据驱动研究工作流
         </div>
       </header>
+
+      <ProjectHistory
+        projects={projectSummaries}
+        activeProjectId={project?.id ?? null}
+        loading={loading}
+        onOpen={loadWorkspace}
+      />
 
       <WorkflowStrip
         stage={project?.stage ?? "intake"}
@@ -1337,10 +1445,81 @@ export default function Home() {
             />
           )}
 
+          {recommendationReport?.status === "approved" && (
+            <section className="decision-package">
+              <div>
+                <span className="section-kicker">可审计交付物</span>
+                <h3>导出研究决策包</h3>
+                <p>包含证据、实验、数据版本、统计结果、人因建议与审计清单。</p>
+              </div>
+              <div className="decision-package-actions">
+                <button disabled={loading} onClick={() => downloadDecisionPackage("docx")}>
+                  DOCX
+                </button>
+                <button disabled={loading} onClick={() => downloadDecisionPackage("pdf")}>
+                  PDF
+                </button>
+                <button disabled={loading} onClick={() => downloadDecisionPackage("json")}>
+                  JSON
+                </button>
+              </div>
+            </section>
+          )}
+
           {error && <div className="error-box">{error}</div>}
         </section>
       </div>
     </main>
+  );
+}
+
+function ProjectHistory({
+  projects,
+  activeProjectId,
+  loading,
+  onOpen,
+}: {
+  projects: ProjectSummary[];
+  activeProjectId: string | null;
+  loading: boolean;
+  onOpen: (projectId: string) => Promise<void>;
+}) {
+  if (projects.length === 0) return null;
+  return (
+    <section className="project-history" aria-label="历史研究项目">
+      <div className="project-history-heading">
+        <div>
+          <span className="section-kicker">持续工作区</span>
+          <h2>继续历史项目</h2>
+        </div>
+        <span>{projects.length} 个项目</span>
+      </div>
+      <div className="project-history-list">
+        {projects.map((item) => (
+          <article
+            className={item.id === activeProjectId ? "project-card active" : "project-card"}
+            key={item.id}
+          >
+            <div className="project-card-heading">
+              <strong>{item.name}</strong>
+              <span>{item.current_step}</span>
+            </div>
+            <div className="project-progress" aria-label={`完成度 ${item.completion_percent}%`}>
+              <span style={{ width: `${item.completion_percent}%` }} />
+            </div>
+            <div className="project-card-meta">
+              <small>{new Date(item.updated_at).toLocaleString("zh-CN")}</small>
+              <button
+                disabled={loading || item.id === activeProjectId}
+                onClick={() => onOpen(item.id)}
+              >
+                {item.id === activeProjectId ? "已打开" : "继续研究"}
+              </button>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
   );
 }
 

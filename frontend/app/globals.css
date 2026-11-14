@@ -77,6 +77,58 @@ main {
   box-shadow: 0 0 0 5px var(--green-soft);
 }
 
+.project-history {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: rgba(255, 254, 250, 0.72);
+  padding: 20px;
+}
+
+.project-history-heading,
+.project-card-heading,
+.project-card-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.project-history-heading h2 { margin: 4px 0 0; font-size: 20px; }
+.project-history-heading > span { color: var(--muted); font-size: 12px; }
+.project-history-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px;
+}
+.project-card {
+  display: grid;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: white;
+  padding: 14px;
+}
+.project-card.active { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+.project-card-heading strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-card-heading span { color: var(--green); font-size: 11px; font-weight: 800; white-space: nowrap; }
+.project-progress { height: 5px; overflow: hidden; border-radius: 100px; background: #e7ebe6; }
+.project-progress span { display: block; height: 100%; border-radius: inherit; background: var(--green); }
+.project-card-meta small { color: var(--muted); font-size: 10px; }
+.project-card-meta button,
+.decision-package-actions button {
+  border: 1px solid var(--green);
+  border-radius: 8px;
+  background: white;
+  color: var(--green);
+  padding: 8px 11px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 800;
+}
+
 .workflow-strip {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
@@ -1014,6 +1066,21 @@ button:disabled { opacity: 0.6; cursor: wait; }
   border-top: 1px solid var(--line);
   padding-top: 22px;
 }
+.decision-package {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  margin-top: 18px;
+  border: 1px solid #bad1c2;
+  border-radius: 15px;
+  background: #f1f8f3;
+  padding: 18px;
+}
+.decision-package h3 { margin: 5px 0; }
+.decision-package p { margin: 0; color: var(--muted); font-size: 12px; }
+.decision-package-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.decision-package-actions button:first-child { background: var(--green); color: white; }
 .recommendation-panel h3, .recommendation-panel h4 { margin: 0; }
 .recommendation-panel > .section-action-heading button {
   border: 0;
@@ -1110,6 +1177,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
   .hero { align-items: flex-start; flex-direction: column; }
   .hero h1 { font-size: 44px; }
   .workflow-strip { grid-template-columns: 1fr; }
+  .project-history-heading, .project-card-meta { align-items: flex-start; flex-direction: column; }
   .workflow-step { display: none; border: 0; }
   .workflow-step.active { display: flex; }
   .workspace { grid-template-columns: 1fr; }
@@ -1134,6 +1202,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
   .diagnostic { grid-template-columns: 1fr; }
   .analysis-actions { flex-direction: column; }
   .recommendation-card-heading { align-items: stretch; flex-direction: column; }
+  .decision-package { align-items: stretch; flex-direction: column; }
   .recommendation-card-heading > div { flex-direction: column; }
   .implementation-order > div { grid-template-columns: 28px 1fr; }
   .implementation-order small { grid-column: 2; }
