@@ -488,6 +488,55 @@ type AnalysisWorkspace = {
   result: AnalysisResult | null;
 };
 
+type RecommendationStatus = "pending_review" | "approved" | "needs_revision" | "stale";
+type RecommendationConfidence = "high" | "moderate" | "low" | "unclear";
+
+type HumanFactorsConclusion = {
+  id: string;
+  statement: string;
+  direction: "supported" | "not_supported" | "inconclusive";
+  evidence_item_ids: string[];
+  analysis_result_id: string;
+  statistical_basis: string;
+  practical_significance: string;
+  confidence: RecommendationConfidence;
+  applicability: string;
+  limitations: string[];
+};
+
+type HumanFactorsRecommendation = {
+  id: string;
+  title: string;
+  action: string;
+  category: "work_system_design" | "interface_design" | "procedure" | "training" | "environment" | "monitoring" | "further_research";
+  priority: "critical" | "high" | "medium" | "low";
+  risk_addressed: string;
+  rationale: string;
+  evidence_item_ids: string[];
+  analysis_result_id: string;
+  expected_benefit: string;
+  implementation_steps: string[];
+  verification_metrics: string[];
+  constraints: string[];
+  confidence: RecommendationConfidence;
+};
+
+type RecommendationReportContent = {
+  executive_summary: string;
+  conclusions: HumanFactorsConclusion[];
+  recommendations: HumanFactorsRecommendation[];
+  implementation_sequence: string[];
+  monitoring_plan: string[];
+  report_limitations: string[];
+};
+
+type RecommendationReport = RecommendationReportContent & {
+  id: string;
+  status: RecommendationStatus;
+  generation: GenerationMetadata;
+  reviewer_note: string | null;
+};
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export default function Home() {
@@ -497,6 +546,7 @@ export default function Home() {
   const [preparation, setPreparation] = useState<StudyPreparation | null>(null);
   const [datasetRegistry, setDatasetRegistry] = useState<DatasetRegistry | null>(null);
   const [analysisWorkspace, setAnalysisWorkspace] = useState<AnalysisWorkspace | null>(null);
+  const [recommendationReport, setRecommendationReport] = useState<RecommendationReport | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [revisionFeedback, setRevisionFeedback] = useState("");
   const [editing, setEditing] = useState(false);
@@ -537,6 +587,7 @@ export default function Home() {
     setPreparation(null);
     setDatasetRegistry(null);
     setAnalysisWorkspace(null);
+    setRecommendationReport(null);
     await requestProject("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -976,10 +1027,53 @@ export default function Home() {
     note: string,
   ) {
     if (!project) return;
-    await requestAnalysis(`/api/projects/${project.id}/analysis/result`, {
+    const updated = await requestAnalysis(`/api/projects/${project.id}/analysis/result`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status, note: note.trim() || null }),
+    });
+    if (updated && recommendationReport) {
+      await requestRecommendations(`/api/projects/${project.id}/recommendations`);
+    }
+  }
+
+  async function requestRecommendations(path: string, init?: RequestInit) {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${apiBase}${path}`, init);
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "人因建议请求失败。");
+      }
+      const updated: RecommendationReport = await response.json();
+      setRecommendationReport(updated);
+      return updated;
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+      return null;
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function generateRecommendations() {
+    if (!project) return;
+    await requestRecommendations(`/api/projects/${project.id}/recommendations`, {
+      method: "POST",
+    });
+  }
+
+  async function reviewRecommendations(
+    content: RecommendationReportContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) {
+    if (!project) return;
+    await requestRecommendations(`/api/projects/${project.id}/recommendations`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content, status, note: note.trim() || null }),
     });
   }
 
@@ -1002,6 +1096,7 @@ export default function Home() {
         evidence={evidence}
         experimentPlan={experimentPlan}
         datasetRegistry={datasetRegistry}
+        recommendationReport={recommendationReport}
       />
 
       <div className="workspace">
@@ -1055,7 +1150,9 @@ export default function Home() {
             <div>
               <span className="section-kicker">Agent 产物</span>
               <h2>
-                {analysisWorkspace
+                {recommendationReport
+                  ? "人因结论与建议"
+                  : analysisWorkspace
                   ? "统计执行与结果"
                   : datasetRegistry
                   ? "数据质量与版本"
@@ -1231,6 +1328,15 @@ export default function Home() {
             />
           )}
 
+          {(recommendationReport || analysisWorkspace?.result?.status === "approved") && (
+            <RecommendationPanel
+              report={recommendationReport}
+              loading={loading}
+              onGenerate={generateRecommendations}
+              onReview={reviewRecommendations}
+            />
+          )}
+
           {error && <div className="error-box">{error}</div>}
         </section>
       </div>
@@ -1243,13 +1349,17 @@ function WorkflowStrip({
   evidence,
   experimentPlan,
   datasetRegistry,
+  recommendationReport,
 }: {
   stage: ProjectStage;
   evidence: EvidenceReview | null;
   experimentPlan: ExperimentPlan | null;
   datasetRegistry: DatasetRegistry | null;
+  recommendationReport: RecommendationReport | null;
 }) {
-  const current = datasetRegistry
+  const current = recommendationReport
+    ? 4
+    : datasetRegistry
     ? 3
     : experimentPlan
     ? 2
@@ -3956,6 +4066,204 @@ function formatStatistic(value: number) {
 
 function formatPValue(value: number) {
   return value < 0.0001 ? value.toExponential(2) : value.toFixed(4);
+}
+
+function RecommendationPanel({
+  report,
+  loading,
+  onGenerate,
+  onReview,
+}: {
+  report: RecommendationReport | null;
+  loading: boolean;
+  onGenerate: () => void;
+  onReview: (
+    content: RecommendationReportContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  return (
+    <section className="recommendation-panel">
+      <div className="section-action-heading">
+        <div>
+          <span className="section-kicker">决策转化</span>
+          <h3>人因结论与行动建议</h3>
+          <p>将证据和统计结果转化为可回退、可监测、可审核的改进措施。</p>
+        </div>
+        {!report && <button disabled={loading} onClick={onGenerate}>生成人因建议</button>}
+      </div>
+      {!report && (
+        <div className="dataset-empty">
+          <strong>统计结果已批准</strong>
+          <p>可以生成带证据引用、风险优先级、实施步骤和验证指标的建议草案。</p>
+        </div>
+      )}
+      {report && (
+        <RecommendationReportEditor
+          key={report.id}
+          report={report}
+          loading={loading}
+          onReview={onReview}
+        />
+      )}
+    </section>
+  );
+}
+
+function RecommendationReportEditor({
+  report,
+  loading,
+  onReview,
+}: {
+  report: RecommendationReport;
+  loading: boolean;
+  onReview: (
+    content: RecommendationReportContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const [content, setContent] = useState<RecommendationReportContent>({
+    executive_summary: report.executive_summary,
+    conclusions: report.conclusions,
+    recommendations: report.recommendations,
+    implementation_sequence: report.implementation_sequence,
+    monitoring_plan: report.monitoring_plan,
+    report_limitations: report.report_limitations,
+  });
+  const [note, setNote] = useState(report.reviewer_note ?? "");
+  const orderedRecommendations = content.implementation_sequence
+    .map((id) => content.recommendations.find((item) => item.id === id))
+    .filter((item): item is HumanFactorsRecommendation => Boolean(item));
+  return (
+    <div className="recommendation-report">
+      <div className="dataset-version-heading">
+        <div>
+          <h4>人因建议报告</h4>
+          <small>{report.generation.generator} · {report.generation.prompt_version}</small>
+        </div>
+        <span className={`recommendation-status ${report.status}`}>{recommendationStatusLabel(report.status)}</span>
+      </div>
+      {report.status === "stale" && <div className="approval-readiness">上游证据、实验或统计结果已经变化，请重新生成建议。</div>}
+      <label>
+        执行摘要
+        <textarea rows={5} value={content.executive_summary} onChange={(event) => setContent((current) => ({ ...current, executive_summary: event.target.value }))} />
+      </label>
+
+      <div className="recommendation-section">
+        <h4>人因结论</h4>
+        {content.conclusions.map((conclusion, index) => (
+          <div className="conclusion-card" key={conclusion.id}>
+            <div className="field-grid">
+              <label>
+                结论方向
+                <select value={conclusion.direction} onChange={(event) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, direction: event.target.value as HumanFactorsConclusion["direction"] } : item) }))}>
+                  <option value="supported">得到支持</option>
+                  <option value="not_supported">未得到支持</option>
+                  <option value="inconclusive">证据不足</option>
+                </select>
+              </label>
+              <label>
+                结论置信度
+                <ConfidenceSelect value={conclusion.confidence} onChange={(value) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, confidence: value } : item) }))} />
+              </label>
+            </div>
+            <label>
+              结论陈述
+              <textarea rows={3} value={conclusion.statement} onChange={(event) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, statement: event.target.value } : item) }))} />
+            </label>
+            <div className="statistical-basis">
+              <strong>锁定的统计依据</strong>
+              <span>{conclusion.statistical_basis}</span>
+            </div>
+            <label>
+              实际意义
+              <textarea rows={3} value={conclusion.practical_significance} onChange={(event) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, practical_significance: event.target.value } : item) }))} />
+            </label>
+            <label>
+              适用范围
+              <textarea rows={3} value={conclusion.applicability} onChange={(event) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, applicability: event.target.value } : item) }))} />
+            </label>
+            <StringListField label="结论限制" value={conclusion.limitations} onChange={(value) => setContent((current) => ({ ...current, conclusions: current.conclusions.map((item, itemIndex) => itemIndex === index ? { ...item, limitations: value } : item) }))} />
+            <small className="trace-ids">证据引用：{conclusion.evidence_item_ids.join(", ")} · 分析结果：{conclusion.analysis_result_id}</small>
+          </div>
+        ))}
+      </div>
+
+      <div className="recommendation-section">
+        <h4>行动建议</h4>
+        {content.recommendations.map((recommendation, index) => (
+          <div className={`recommendation-card priority-${recommendation.priority}`} key={recommendation.id}>
+            <div className="recommendation-card-heading">
+              <span>建议 {index + 1}</span>
+              <div>
+                <select value={recommendation.priority} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, priority: event.target.value as HumanFactorsRecommendation["priority"] } : item) }))}>
+                  <option value="critical">关键</option><option value="high">高</option><option value="medium">中</option><option value="low">低</option>
+                </select>
+                <ConfidenceSelect value={recommendation.confidence} onChange={(value) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, confidence: value } : item) }))} />
+              </div>
+            </div>
+            <div className="field-grid">
+              <label>
+                标题
+                <input value={recommendation.title} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item) }))} />
+              </label>
+              <label>
+                类型
+                <select value={recommendation.category} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, category: event.target.value as HumanFactorsRecommendation["category"] } : item) }))}>
+                  <option value="work_system_design">工作系统设计</option><option value="interface_design">界面设计</option><option value="procedure">程序与流程</option><option value="training">培训</option><option value="environment">环境</option><option value="monitoring">监测</option><option value="further_research">进一步研究</option>
+                </select>
+              </label>
+            </div>
+            <label>行动内容<textarea rows={4} value={recommendation.action} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, action: event.target.value } : item) }))} /></label>
+            <label>所应对风险<textarea rows={2} value={recommendation.risk_addressed} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, risk_addressed: event.target.value } : item) }))} /></label>
+            <label>建议依据<textarea rows={3} value={recommendation.rationale} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, rationale: event.target.value } : item) }))} /></label>
+            <label>预期收益<textarea rows={2} value={recommendation.expected_benefit} onChange={(event) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, expected_benefit: event.target.value } : item) }))} /></label>
+            <div className="field-grid">
+              <StringListField label="实施步骤" value={recommendation.implementation_steps} onChange={(value) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, implementation_steps: value } : item) }))} />
+              <StringListField label="验证指标" value={recommendation.verification_metrics} onChange={(value) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, verification_metrics: value } : item) }))} />
+            </div>
+            <StringListField label="实施约束" value={recommendation.constraints} onChange={(value) => setContent((current) => ({ ...current, recommendations: current.recommendations.map((item, itemIndex) => itemIndex === index ? { ...item, constraints: value } : item) }))} />
+            <small className="trace-ids">证据引用：{recommendation.evidence_item_ids.join(", ")} · 分析结果：{recommendation.analysis_result_id}</small>
+          </div>
+        ))}
+      </div>
+
+      <div className="recommendation-section implementation-order">
+        <h4>建议实施顺序</h4>
+        {orderedRecommendations.map((recommendation, index) => <div key={recommendation.id}><span>{index + 1}</span><strong>{recommendation.title}</strong><small>{recommendationPriorityLabel(recommendation.priority)}优先级</small></div>)}
+      </div>
+      <div className="field-grid">
+        <StringListField label="持续监测计划" value={content.monitoring_plan} onChange={(value) => setContent((current) => ({ ...current, monitoring_plan: value }))} />
+        <StringListField label="报告整体限制" value={content.report_limitations} onChange={(value) => setContent((current) => ({ ...current, report_limitations: value }))} />
+      </div>
+      <label>
+        报告复核备注
+        <textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="analysis-actions">
+        <button disabled={loading || note.trim().length < 3 || report.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
+        <button className="approve-analysis" disabled={loading || report.status === "stale"} onClick={() => onReview(content, "approved", note)}>批准人因建议</button>
+      </div>
+    </div>
+  );
+}
+
+function ConfidenceSelect({ value, onChange }: { value: RecommendationConfidence; onChange: (value: RecommendationConfidence) => void }) {
+  return (
+    <select aria-label="置信度" value={value} onChange={(event) => onChange(event.target.value as RecommendationConfidence)}>
+      <option value="high">高</option><option value="moderate">中等</option><option value="low">低</option><option value="unclear">不明确</option>
+    </select>
+  );
+}
+
+function recommendationStatusLabel(status: RecommendationStatus) {
+  return { pending_review: "待复核", approved: "已批准", needs_revision: "需修订", stale: "已过期" }[status];
+}
+
+function recommendationPriorityLabel(priority: HumanFactorsRecommendation["priority"]) {
+  return { critical: "关键", high: "高", medium: "中", low: "低" }[priority];
 }
 
 function ArtifactList({
