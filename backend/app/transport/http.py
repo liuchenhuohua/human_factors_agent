@@ -14,6 +14,7 @@ from app.domain.project import (
 )
 from app.workflows.project_workflow import ProjectWorkflow
 from app.transport.identity_http import IdentityHttp
+from app.transport.project_revision_http import ProjectRevisionHttp
 from app.workflows.identity_workflow import IdentityWorkflow
 
 
@@ -21,12 +22,13 @@ def create_router(
     workflow: ProjectWorkflow,
     identity: IdentityWorkflow | None = None,
     identity_http: IdentityHttp | None = None,
+    revision_http: ProjectRevisionHttp | None = None,
 ) -> APIRouter:
-    dependencies = (
-        [Depends(identity_http.require_project_access)]
-        if identity_http is not None
-        else []
-    )
+    dependencies = []
+    if identity_http is not None:
+        dependencies.append(Depends(identity_http.require_project_access))
+    if revision_http is not None:
+        dependencies.append(Depends(revision_http.require_current_revision))
     router = APIRouter(dependencies=dependencies)
     current_user = identity_http.current_user if identity_http is not None else _anonymous
 

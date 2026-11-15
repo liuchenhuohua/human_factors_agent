@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     dataset_storage_path: Path = Path("data/datasets")
     max_csv_upload_mb: int = 20
     session_hours: int = 168
+
+    @field_validator("llm_api_key", mode="before")
+    @classmethod
+    def empty_secret_is_none(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, SecretStr):
+            return value if value.get_secret_value().strip() else None
+        return value if str(value).strip() else None
 
     model_config = SettingsConfigDict(env_prefix="HFA_", env_file=".env")
 

@@ -383,7 +383,25 @@ button:disabled { opacity: 0.6; cursor: wait; }
 .approval-box p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
 .approval-box button { padding: 10px 14px; white-space: nowrap; }
 .success-box { color: var(--green); background: var(--green-soft); }
-.error-box { margin-top: 14px; color: #8c2828; background: #ffeded; }
+.error-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  color: #8c2828;
+  background: #ffeded;
+}
+.error-box button {
+  border: 1px solid #b84d4d;
+  border-radius: 8px;
+  background: white;
+  color: #8c2828;
+  padding: 8px 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-weight: 750;
+}
 
 .evidence-entry {
   display: flex;
@@ -1267,6 +1285,7 @@ button:disabled { opacity: 0.6; cursor: wait; }
   .field-grid { grid-template-columns: 1fr; }
   .secondary-actions { grid-template-columns: 1fr; }
   .approval-box { align-items: stretch; flex-direction: column; }
+  .error-box { align-items: stretch; flex-direction: column; }
   .evidence-entry { align-items: stretch; flex-direction: column; }
   .pdf-upload { grid-template-columns: 1fr; }
   .evidence-review-actions { align-items: stretch; flex-direction: column; }

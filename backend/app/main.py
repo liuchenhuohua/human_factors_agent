@@ -61,6 +61,10 @@ from app.transport.preparation_http import create_preparation_router
 from app.transport.http import create_router
 from app.transport.workspace_http import create_workspace_router
 from app.transport.identity_http import IdentityHttp, create_identity_router
+from app.transport.project_revision_http import (
+    ProjectEtagMiddleware,
+    ProjectRevisionHttp,
+)
 from app.workflows.evidence_workflow import EvidenceWorkflow
 from app.workflows.dataset_workflow import DatasetWorkflow
 from app.workflows.analysis_workflow import AnalysisWorkflow
@@ -70,6 +74,7 @@ from app.workflows.preparation_workflow import PreparationWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
 from app.workflows.workspace_workflow import ProjectWorkspaceWorkflow
 from app.workflows.identity_workflow import IdentityWorkflow
+from app.workflows.project_revision_workflow import ProjectRevisionWorkflow
 
 
 def build_problem_framer(
@@ -197,6 +202,8 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         analysis_workflow,
         recommendation_workflow,
     )
+    revision_workflow = ProjectRevisionWorkflow(workspace_workflow)
+    revision_http = ProjectRevisionHttp(revision_workflow)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
@@ -208,7 +215,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.12.0",
+        version="0.13.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -217,14 +224,27 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
+        expose_headers=["ETag"],
     )
-    secured = [Depends(identity_http.require_project_access)]
+    application.add_middleware(
+        ProjectEtagMiddleware,
+        workflow=revision_workflow,
+    )
+    secured = [
+        Depends(identity_http.require_project_access),
+        Depends(revision_http.require_current_revision),
+    ]
     application.include_router(
         create_identity_router(identity_workflow, identity_http, workflow),
         prefix="/api",
     )
     application.include_router(
-        create_router(workflow, identity_workflow, identity_http),
+        create_router(
+            workflow,
+            identity_workflow,
+            identity_http,
+            revision_http,
+        ),
         prefix="/api",
     )
     application.include_router(

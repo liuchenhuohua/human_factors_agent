@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState, type ReactNode } from "react";
+import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
 
 type ProjectStage =
   | "intake"
@@ -591,6 +591,8 @@ export default function Home() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [revisionConflict, setRevisionConflict] = useState(false);
+  const workspaceRevision = useRef<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -649,10 +651,25 @@ export default function Home() {
     };
   }, [accessToken, currentUser]);
 
-  function authorizedFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+  async function authorizedFetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
     if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
-    return fetch(input, { ...init, headers });
+    const method = (init.method ?? "GET").toUpperCase();
+    const isProjectMutation =
+      !["GET", "HEAD", "OPTIONS"].includes(method)
+      && /\/api\/projects\/[0-9a-f-]+(?:\/|$)/i.test(String(input));
+    if (isProjectMutation && workspaceRevision.current) {
+      headers.set("If-Match", workspaceRevision.current);
+    }
+    const response = await fetch(input, { ...init, headers });
+    const responseRevision = response.headers.get("ETag");
+    if (response.status === 412 || response.status === 428) {
+      setRevisionConflict(true);
+    }
+    if (response.ok && responseRevision) {
+      workspaceRevision.current = responseRevision;
+    }
+    return response;
   }
 
   async function submitAuthentication(
@@ -701,6 +718,8 @@ export default function Home() {
     setDatasetRegistry(null);
     setAnalysisWorkspace(null);
     setRecommendationReport(null);
+    workspaceRevision.current = null;
+    setRevisionConflict(false);
     setError(null);
   }
 
@@ -714,6 +733,7 @@ export default function Home() {
   async function loadWorkspace(projectId: string) {
     setLoading(true);
     setError(null);
+    workspaceRevision.current = null;
     try {
       const response = await authorizedFetch(`${apiBase}/api/projects/${projectId}/workspace`);
       if (!response.ok) {
@@ -730,10 +750,21 @@ export default function Home() {
       setRecommendationReport(workspace.recommendation_report);
       setAnswers(workspace.project.clarification_answers);
       setEditing(false);
+      setRevisionConflict(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "发生未知错误");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function refreshWorkspaceRevision(projectId: string) {
+    const response = await authorizedFetch(
+      `${apiBase}/api/projects/${projectId}/workspace`,
+    );
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail ?? "无法获取项目最新修订号。");
     }
   }
 
@@ -809,7 +840,10 @@ export default function Home() {
         constraints,
       }),
     });
-    if (created) await refreshWorkspaces();
+    if (created) {
+      await refreshWorkspaceRevision(created.id);
+      await refreshWorkspaces();
+    }
   }
 
   async function submitClarifications(event: FormEvent<HTMLFormElement>) {
@@ -1601,7 +1635,16 @@ export default function Home() {
             </section>
           )}
 
-          {error && <div className="error-box">{error}</div>}
+          {error && (
+            <div className="error-box">
+              <span>{error}</span>
+              {revisionConflict && project && (
+                <button onClick={() => loadWorkspace(project.id)}>
+                  重新加载最新项目
+                </button>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </main>
