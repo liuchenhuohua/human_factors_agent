@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "人因工程个人助手"
     database_path: Path = Path("human_factors.db")
+    database_url: SecretStr | None = None
     checkpoint_database_path: Path = Path("workflow_checkpoints.sqlite")
     allowed_origins: list[str] = ["http://localhost:3000"]
     llm_api_key: SecretStr | None = None
@@ -23,7 +24,7 @@ class Settings(BaseSettings):
     max_csv_upload_mb: int = 20
     session_hours: int = 168
 
-    @field_validator("llm_api_key", mode="before")
+    @field_validator("llm_api_key", "database_url", mode="before")
     @classmethod
     def empty_secret_is_none(cls, value):
         if value is None:

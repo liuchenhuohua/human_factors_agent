@@ -1,0 +1,21 @@
+name: human-factors-agent
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: human_factors
+      POSTGRES_USER: human_factors
+      POSTGRES_PASSWORD: human_factors_dev
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - hfa_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U human_factors -d human_factors"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  hfa_postgres_data:

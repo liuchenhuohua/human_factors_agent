@@ -42,16 +42,9 @@ from app.adapters.local_dataset_storage import LocalDatasetStorage
 from app.adapters.problem_framer import RuleBasedProblemFramer
 from app.adapters.pypdf_parser import PypdfTextExtractor
 from app.adapters.power_calculator import StatsmodelsPowerCalculator
-from app.adapters.sqlite_evidence_store import SQLiteEvidenceStore
-from app.adapters.sqlite_dataset_store import SQLiteDatasetStore
-from app.adapters.sqlite_analysis_store import SQLiteAnalysisStore
-from app.adapters.sqlite_recommendation_store import SQLiteRecommendationStore
-from app.adapters.sqlite_experiment_store import SQLiteExperimentStore
-from app.adapters.sqlite_project_store import SQLiteProjectStore
-from app.adapters.sqlite_preparation_store import SQLitePreparationStore
-from app.adapters.sqlite_identity_store import SQLiteIdentityStore
 from app.config import Settings, settings
 from app.domain.ports import ProblemFramer
+from app.persistence import build_persistence
 from app.transport.evidence_http import create_evidence_router
 from app.transport.dataset_http import create_dataset_router
 from app.transport.analysis_http import create_analysis_router
@@ -92,15 +85,16 @@ def build_problem_framer(
 
 
 def create_app(app_settings: Settings = settings) -> FastAPI:
-    store = SQLiteProjectStore(app_settings.database_path)
-    evidence_store = SQLiteEvidenceStore(app_settings.database_path)
-    experiment_store = SQLiteExperimentStore(app_settings.database_path)
-    preparation_store = SQLitePreparationStore(app_settings.database_path)
-    dataset_store = SQLiteDatasetStore(app_settings.database_path)
-    analysis_store = SQLiteAnalysisStore(app_settings.database_path)
-    recommendation_store = SQLiteRecommendationStore(app_settings.database_path)
+    persistence = build_persistence(app_settings)
+    store = persistence.project_store
+    evidence_store = persistence.evidence_store
+    experiment_store = persistence.experiment_store
+    preparation_store = persistence.preparation_store
+    dataset_store = persistence.dataset_store
+    analysis_store = persistence.analysis_store
+    recommendation_store = persistence.recommendation_store
     identity_workflow = IdentityWorkflow(
-        SQLiteIdentityStore(app_settings.database_path),
+        persistence.identity_store,
         session_hours=app_settings.session_hours,
     )
     identity_http = IdentityHttp(identity_workflow)
@@ -209,13 +203,14 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     async def lifespan(_: FastAPI):
         yield
         checkpoint_connection.close()
+        persistence.close()
         if model_generator is not None:
             model_generator.close()
         literature_search.close()
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.14.0",
+        version="0.15.0",
         lifespan=lifespan,
     )
     application.add_middleware(

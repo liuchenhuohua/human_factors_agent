@@ -73,7 +73,36 @@ uv run alembic current
 uv run alembic upgrade head
 ```
 
-迁移只管理 `human_factors.db` 中的领域数据；LangGraph 检查点仍由 `SqliteSaver` 独立管理。
+默认使用 `HFA_DATABASE_PATH` 指向的 SQLite 文件。若要把领域数据切换到 PostgreSQL，在
+`backend/.env` 中配置：
+
+```dotenv
+HFA_DATABASE_URL=postgresql://username:password@localhost:5432/human_factors
+```
+
+仓库提供了本地开发用 PostgreSQL，可以从仓库根目录启动：
+
+```powershell
+docker compose -f compose.postgres.yml up -d
+```
+
+对应的本地开发连接为：
+
+```dotenv
+HFA_DATABASE_URL=postgresql://human_factors:human_factors_dev@localhost:5432/human_factors
+```
+
+本地开发密码不能用于生产环境。停止容器但保留数据可执行：
+
+```powershell
+docker compose -f compose.postgres.yml down
+```
+
+配置后，项目、证据、实验、数据、统计结果、建议、账户和会话都会使用 PostgreSQL；
+`HFA_DATABASE_PATH` 被忽略。Alembic 命令也会自动读取相同配置。该设置只切换存储位置，
+不会自动把已有 SQLite 记录复制到 PostgreSQL。
+
+LangGraph 检查点目前仍由 `SqliteSaver` 独立管理。
 
 如需启用模型，在 `backend/.env` 中填写：
 
@@ -135,12 +164,12 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 跨文献矩阵、综合审批、证据驱动实验方案、确定性功效分析、数据契约，以及数据上传、
 质量报告、版本审批、失效检测、统计计划、假设检验、效应量、诊断、人因结论与行动建议，
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
-ETag 乐观并发冲突检测，以及 Alembic 新旧数据库迁移。
+ETag 乐观并发冲突检测、Alembic 新旧数据库迁移，以及 SQLite/PostgreSQL 持久化选择。
 
 ## 当前限制
 
-- 领域数据库已经使用 Alembic 管理结构版本，但存储适配器和 LangGraph 检查点仍是 SQLite，
-  生产环境应迁移至 PostgreSQL；
+- 领域数据库支持 SQLite 和 PostgreSQL，但 LangGraph 检查点仍使用 SQLite，尚未实现
+  `PostgresSaver` 和现有 SQLite 数据的一键迁移；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；
@@ -158,7 +187,9 @@ ETag 乐观并发冲突检测，以及 Alembic 新旧数据库迁移。
 - 规则建议生成器默认给出保守的试点、监测和可迁移性验证措施，不会自动声称具体干预已被证明有效；
 - 当前决策包采用固定研究报告模板，尚未提供组织品牌模板、预注册附件或管理者简报模板；
 - 尚未实现实验材料、预注册导出和伦理申请文档；
-- 当前账户与会话保存在本地 SQLite；生产部署仍需集中式身份系统、PostgreSQL 和安全密钥管理；
+- 账户与会话可存入 PostgreSQL，但生产部署仍需集中式身份系统和安全密钥管理；
 - 当前项目级并发锁只覆盖单个后端进程；多进程部署必须迁移为 PostgreSQL 事务级比较写入；
+- PostgreSQL 适配器的自动测试覆盖装配、SQLAlchemy 存取和身份规则，但 CI 尚未启动真实
+  PostgreSQL 容器执行集成测试；
 - 自动化测试不会调用真实模型，真实调用需要单独的集成测试环境。
 

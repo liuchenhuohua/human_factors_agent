@@ -1,0 +1,99 @@
+import sqlalchemy as sa
+
+
+metadata = sa.MetaData()
+
+projects = sa.Table(
+    "projects",
+    metadata,
+    sa.Column("id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+evidence_reviews = sa.Table(
+    "evidence_reviews",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+experiment_plans = sa.Table(
+    "experiment_plans",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+study_preparations = sa.Table(
+    "study_preparations",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+dataset_registries = sa.Table(
+    "dataset_registries",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+analysis_workspaces = sa.Table(
+    "analysis_workspaces",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+recommendation_reports = sa.Table(
+    "recommendation_reports",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column("payload", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+)
+
+user_accounts = sa.Table(
+    "user_accounts",
+    metadata,
+    sa.Column("id", sa.Text(), primary_key=True),
+    sa.Column("email", sa.Text(), nullable=False, unique=True),
+    sa.Column("password_digest", sa.Text(), nullable=False),
+    sa.Column("is_admin", sa.Integer(), nullable=False),
+    sa.Column("created_at", sa.Text(), nullable=False),
+)
+
+auth_sessions = sa.Table(
+    "auth_sessions",
+    metadata,
+    sa.Column("token_digest", sa.Text(), primary_key=True),
+    sa.Column(
+        "user_id",
+        sa.Text(),
+        sa.ForeignKey("user_accounts.id"),
+        nullable=False,
+    ),
+    sa.Column("expires_at", sa.Text(), nullable=False),
+    sa.Column("created_at", sa.Text(), nullable=False),
+)
+sa.Index("auth_sessions_user_id", auth_sessions.c.user_id)
+
+project_owners = sa.Table(
+    "project_owners",
+    metadata,
+    sa.Column("project_id", sa.Text(), primary_key=True),
+    sa.Column(
+        "user_id",
+        sa.Text(),
+        sa.ForeignKey("user_accounts.id"),
+        nullable=False,
+    ),
+    sa.Column("claimed_at", sa.Text(), nullable=False),
+)
+sa.Index("project_owners_user_id", project_owners.c.user_id)

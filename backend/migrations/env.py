@@ -3,13 +3,28 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy import engine_from_config, pool
 
+from app.config import settings
+from app.database_migrations import (
+    normalize_sqlalchemy_database_url,
+    sqlite_database_url,
+)
+from app.database_schema import metadata
+
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-target_metadata = None
+target_metadata = metadata
+
+if not config.attributes.get("database_url_override"):
+    configured_url = (
+        normalize_sqlalchemy_database_url(settings.database_url.get_secret_value())
+        if settings.database_url is not None
+        else sqlite_database_url(settings.database_path)
+    )
+    config.set_main_option("sqlalchemy.url", configured_url)
 
 
 def run_migrations_offline() -> None:

@@ -59,8 +59,11 @@ LangGraph 状态由 `SqliteSaver` 保存，项目领域产物由独立的 `SQLit
 ## 数据存储
 
 ```text
-human_factors.db            项目和研究产物
-workflow_checkpoints.sqlite LangGraph 检查点与暂停状态
+PersistenceFactory
+   |── 无 HFA_DATABASE_URL ──> SQLite adapters ──> human_factors.db
+   └── PostgreSQL URL ───────> Postgres adapters ─> PostgreSQL
+
+LangGraph ──> SqliteSaver ──> workflow_checkpoints.sqlite
 ```
 
 `DatabaseMigrationManager` 是领域数据库结构版本的统一 seam。所有 SQLite 存储适配器只请求
@@ -68,8 +71,15 @@ workflow_checkpoints.sqlite LangGraph 检查点与暂停状态
 补齐缺失结构并写入版本号，因此升级前创建的本地数据库无需清空。迁移既可以在后端启动时
 自动执行，也可以通过 `uv run alembic current` 和 `uv run alembic upgrade head` 手动检查。
 
-SQLite 仍只用于本地开发和轻量部署。生产版本计划新增 PostgreSQL 存储适配器与
-`PostgresSaver`，但保持现有领域接口和 Alembic 迁移历史不变。
+`PersistenceFactory` 是存储选择 seam。默认装配现有 SQLite 适配器；设置
+`HFA_DATABASE_URL=postgresql://...` 后装配共享 SQLAlchemy Engine 的 PostgreSQL 适配器。
+项目、证据、实验、执行准备、数据集、分析和建议使用同一个 JSON 产物存储实现，身份、
+会话与项目所有权使用专门的事务实现。首个账户的管理员判定在 PostgreSQL 中使用表级锁，
+项目认领使用冲突安全的插入，因此不依赖 Python 进程锁。
+
+数据库 URL 在 `Settings` 中以 `SecretStr` 保存，持久化 bundle 的普通表示不会暴露密码。
+`postgres://` 和 `postgresql://` 都会规范化到 psycopg 3 驱动。Alembic 命令与应用启动读取
+同一个数据库配置。当前不会自动复制旧 SQLite 数据，迁移生产数据需要单独的导入流程。
 
 ## 文献证据工作流
 
@@ -383,7 +393,7 @@ ProjectRevisionWorkflow ── 规范化快照 + SHA-256 ── ETag
 
 ## 下一模块
 
-下一切片将新增 PostgreSQL 存储适配器和配置选择，并把项目修订比较放入数据库事务，为
-多进程部署和可靠并发写入建立基础；随后接入对象存储、后台任务，并补充真实模型集成测试、
-组织模板、预注册与伦理材料导出。
+下一切片将把 LangGraph 检查点迁移到 `PostgresSaver`，并把项目修订比较放入数据库事务，
+完成多进程部署所需的可靠并发写入；随后接入对象存储、后台任务，并补充真实 PostgreSQL、
+真实模型集成测试、组织模板、预注册与伦理材料导出。
 

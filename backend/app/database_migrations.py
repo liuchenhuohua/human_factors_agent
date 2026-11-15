@@ -14,12 +14,13 @@ class DatabaseMigrationError(RuntimeError):
 
 class DatabaseMigrationManager:
     def __init__(self, database_url: str) -> None:
-        self._database_url = database_url
+        self._database_url = normalize_sqlalchemy_database_url(database_url)
 
     def upgrade(self, revision: str = "head") -> None:
         config = Config(str(_alembic_config_path()))
         config.set_main_option("script_location", str(_migration_script_path()))
         config.set_main_option("sqlalchemy.url", self._database_url)
+        config.attributes["database_url_override"] = True
         try:
             command.upgrade(config, revision)
         except Exception as error:
@@ -43,6 +44,14 @@ _upgraded_database_urls: set[str] = set()
 def sqlite_database_url(database_path: Path) -> str:
     resolved = database_path.expanduser().resolve()
     return f"sqlite:///{resolved.as_posix()}"
+
+
+def normalize_sqlalchemy_database_url(database_url: str) -> str:
+    if database_url.startswith("postgres://"):
+        return database_url.replace("postgres://", "postgresql+psycopg://", 1)
+    if database_url.startswith("postgresql://"):
+        return database_url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return database_url
 
 
 def ensure_sqlite_database_schema(database_path: Path) -> None:
