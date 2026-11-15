@@ -66,6 +66,15 @@ uv sync --extra dev
 uv run uvicorn app.main:app --reload --port 8000
 ```
 
+后端启动时会通过 Alembic 自动把领域数据库升级到最新结构。也可以手动检查和执行迁移：
+
+```powershell
+uv run alembic current
+uv run alembic upgrade head
+```
+
+迁移只管理 `human_factors.db` 中的领域数据；LangGraph 检查点仍由 `SqliteSaver` 独立管理。
+
 如需启用模型，在 `backend/.env` 中填写：
 
 ```dotenv
@@ -126,11 +135,12 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 跨文献矩阵、综合审批、证据驱动实验方案、确定性功效分析、数据契约，以及数据上传、
 质量报告、版本审批、失效检测、统计计划、假设检验、效应量、诊断、人因结论与行动建议，
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
-以及 ETag 乐观并发冲突检测。
+ETag 乐观并发冲突检测，以及 Alembic 新旧数据库迁移。
 
 ## 当前限制
 
-- SQLite 检查点适合本地开发，生产环境应迁移至 PostgreSQL；
+- 领域数据库已经使用 Alembic 管理结构版本，但存储适配器和 LangGraph 检查点仍是 SQLite，
+  生产环境应迁移至 PostgreSQL；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

@@ -5,6 +5,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID, uuid4
 
+from app.database_migrations import ensure_sqlite_database_schema
 from app.domain.identity import StoredIdentity, StoredSession, UserAccount
 from app.domain.project import utc_now
 
@@ -21,36 +22,7 @@ class SQLiteIdentityStore:
         return connection
 
     def _initialize(self) -> None:
-        with closing(self._connect()) as connection:
-            with connection:
-                connection.executescript(
-                    """
-                    CREATE TABLE IF NOT EXISTS user_accounts (
-                        id TEXT PRIMARY KEY,
-                        email TEXT NOT NULL UNIQUE,
-                        password_digest TEXT NOT NULL,
-                        is_admin INTEGER NOT NULL,
-                        created_at TEXT NOT NULL
-                    );
-                    CREATE TABLE IF NOT EXISTS auth_sessions (
-                        token_digest TEXT PRIMARY KEY,
-                        user_id TEXT NOT NULL,
-                        expires_at TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        FOREIGN KEY(user_id) REFERENCES user_accounts(id)
-                    );
-                    CREATE INDEX IF NOT EXISTS auth_sessions_user_id
-                        ON auth_sessions(user_id);
-                    CREATE TABLE IF NOT EXISTS project_owners (
-                        project_id TEXT PRIMARY KEY,
-                        user_id TEXT NOT NULL,
-                        claimed_at TEXT NOT NULL,
-                        FOREIGN KEY(user_id) REFERENCES user_accounts(id)
-                    );
-                    CREATE INDEX IF NOT EXISTS project_owners_user_id
-                        ON project_owners(user_id);
-                    """
-                )
+        ensure_sqlite_database_schema(self._database_path)
 
     def create_account(self, email: str, password_digest: str) -> StoredIdentity:
         with self._lock, closing(self._connect()) as connection:

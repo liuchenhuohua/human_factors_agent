@@ -63,8 +63,13 @@ human_factors.db            项目和研究产物
 workflow_checkpoints.sqlite LangGraph 检查点与暂停状态
 ```
 
-SQLite 只用于本地开发和轻量部署。生产版本计划使用 PostgreSQL 项目存储与
-`PostgresSaver`，但保持现有领域接口不变。
+`DatabaseMigrationManager` 是领域数据库结构版本的统一 seam。所有 SQLite 存储适配器只请求
+“确保数据库为最新版本”，不再各自执行建表语句。Alembic 的首个迁移会保留已有表和记录、
+补齐缺失结构并写入版本号，因此升级前创建的本地数据库无需清空。迁移既可以在后端启动时
+自动执行，也可以通过 `uv run alembic current` 和 `uv run alembic upgrade head` 手动检查。
+
+SQLite 仍只用于本地开发和轻量部署。生产版本计划新增 PostgreSQL 存储适配器与
+`PostgresSaver`，但保持现有领域接口和 Alembic 迁移历史不变。
 
 ## 文献证据工作流
 
@@ -378,6 +383,7 @@ ProjectRevisionWorkflow ── 规范化快照 + SHA-256 ── ETag
 
 ## 下一模块
 
-下一切片将迁移 PostgreSQL 持久化与数据库迁移管理，为多进程部署和可靠并发写入建立基础；
-随后接入对象存储、后台任务，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
+下一切片将新增 PostgreSQL 存储适配器和配置选择，并把项目修订比较放入数据库事务，为
+多进程部署和可靠并发写入建立基础；随后接入对象存储、后台任务，并补充真实模型集成测试、
+组织模板、预注册与伦理材料导出。
 

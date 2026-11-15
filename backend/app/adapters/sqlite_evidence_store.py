@@ -4,6 +4,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
+from app.database_migrations import ensure_sqlite_database_schema
 from app.domain.evidence import EvidenceReview
 
 
@@ -19,17 +20,7 @@ class SQLiteEvidenceStore:
         return connection
 
     def _initialize(self) -> None:
-        with closing(self._connect()) as connection:
-            with connection:
-                connection.execute(
-                    """
-                    CREATE TABLE IF NOT EXISTS evidence_reviews (
-                        project_id TEXT PRIMARY KEY,
-                        payload TEXT NOT NULL,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
+        ensure_sqlite_database_schema(self._database_path)
 
     def save(self, review: EvidenceReview) -> None:
         with self._lock, closing(self._connect()) as connection:

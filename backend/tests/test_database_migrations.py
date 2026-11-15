@@ -1,0 +1,70 @@
+import sqlite3
+from pathlib import Path
+
+from app.adapters.sqlite_project_store import SQLiteProjectStore
+from app.database_migrations import (
+    DatabaseMigrationManager,
+    sqlite_database_url,
+)
+
+
+EXPECTED_TABLES = {
+    "alembic_version",
+    "projects",
+    "evidence_reviews",
+    "experiment_plans",
+    "study_preparations",
+    "dataset_registries",
+    "analysis_workspaces",
+    "recommendation_reports",
+    "user_accounts",
+    "auth_sessions",
+    "project_owners",
+}
+
+
+def table_names(database_path: Path) -> set[str]:
+    with sqlite3.connect(database_path) as connection:
+        rows = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        ).fetchall()
+    return {row[0] for row in rows}
+
+
+def test_store_initialization_upgrades_a_fresh_database(tmp_path: Path) -> None:
+    database_path = tmp_path / "fresh.db"
+
+    SQLiteProjectStore(database_path)
+
+    assert EXPECTED_TABLES <= table_names(database_path)
+    manager = DatabaseMigrationManager(sqlite_database_url(database_path))
+    assert manager.current_revision() == "20261115_0001"
+
+
+def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> None:
+    database_path = tmp_path / "legacy.db"
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            CREATE TABLE projects (
+                id TEXT PRIMARY KEY,
+                payload TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        connection.execute(
+            "INSERT INTO projects (id, payload, updated_at) VALUES (?, ?, ?)",
+            ("legacy-project", "{}", "2026-11-15T00:00:00+00:00"),
+        )
+
+    manager = DatabaseMigrationManager(sqlite_database_url(database_path))
+    manager.upgrade()
+
+    with sqlite3.connect(database_path) as connection:
+        row = connection.execute(
+            "SELECT payload FROM projects WHERE id = ?", ("legacy-project",)
+        ).fetchone()
+    assert row == ("{}",)
+    assert EXPECTED_TABLES <= table_names(database_path)
+    assert manager.current_revision() == "20261115_0001"
