@@ -31,8 +31,8 @@ review_problem_frame ── interrupt: 等待人工判断
                                     └── 返回 review
 ```
 
-LangGraph 状态由 `SqliteSaver` 保存，项目领域产物由独立的 `SQLiteProjectStore`
-保存。两类数据分离，因此更换工作流框架不会破坏研究产物。
+LangGraph 状态由 `CheckpointRuntime` 选择 `SqliteSaver` 或 `PostgresSaver` 保存，项目领域产物
+由独立的领域存储适配器保存。两类数据保持分离，因此更换工作流框架不会破坏研究产物。
 
 ## 关键模块
 
@@ -63,7 +63,9 @@ PersistenceFactory
    |── 无 HFA_DATABASE_URL ──> SQLite adapters ──> human_factors.db
    └── PostgreSQL URL ───────> Postgres adapters ─> PostgreSQL
 
-LangGraph ──> SqliteSaver ──> workflow_checkpoints.sqlite
+CheckpointRuntime
+   |── SQLite 模式 ─────> SqliteSaver ───> workflow_checkpoints.sqlite
+   └── PostgreSQL 模式 ─> PostgresSaver ─> PostgreSQL checkpoint tables
 ```
 
 `DatabaseMigrationManager` 是领域数据库结构版本的统一 seam。所有 SQLite 存储适配器只请求
@@ -80,6 +82,11 @@ LangGraph ──> SqliteSaver ──> workflow_checkpoints.sqlite
 数据库 URL 在 `Settings` 中以 `SecretStr` 保存，持久化 bundle 的普通表示不会暴露密码。
 `postgres://` 和 `postgresql://` 都会规范化到 psycopg 3 驱动。Alembic 命令与应用启动读取
 同一个数据库配置。当前不会自动复制旧 SQLite 数据，迁移生产数据需要单独的导入流程。
+
+`CheckpointRuntime` 与领域持久化读取同一个数据库选择。SQLite 模式保持独立检查点文件；
+PostgreSQL 模式使用 `PostgresSaver.from_conn_string`，启动时执行幂等 `setup()`，关闭时释放连接。
+严格 MessagePack 反序列化限制仍由 `LANGGRAPH_STRICT_MSGPACK=true` 启用。领域 Alembic 历史与
+LangGraph 自身的 checkpoint migrations 相互独立。
 
 ## 文献证据工作流
 
@@ -386,14 +393,15 @@ ProjectRevisionWorkflow ── 规范化快照 + SHA-256 ── ETag
 准备、数据、分析或建议发生变化都会产生新修订号，调用方不需要分别跟踪各产物版本。
 
 身份访问检查先于修订检查执行，避免用 ETag 响应泄露无权访问的项目。所有项目写请求必须
-提交 `If-Match`；缺失返回 428，落后返回 412 和当前 ETag。单进程内的项目级写锁覆盖检查与
-业务处理，确保两个同时携带相同 ETag 的请求只能有一个成功。流式响应中间件在成功处理后
-计算并附加新 ETag，不缓存下载正文。前端使用同步 ref 保存修订号，因此一个操作内的连续
-请求也会携带刚返回的新值；冲突响应不会自动采用服务器 ETag，防止未经重新查看就盲目重试。
+提交 `If-Match`；缺失返回 428，落后返回 412 和当前 ETag。SQLite 使用进程内项目锁；
+PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆盖 ETag 比较与业务处理，
+因此多个后端进程中同时携带相同 ETag 的请求也只能有一个成功。锁使用独立的无池连接，
+不会占满领域存储连接池。流式响应中间件在成功处理后计算并附加新 ETag，不缓存下载正文。
+前端使用同步 ref 保存修订号，因此一个操作内的连续请求也会携带刚返回的新值；冲突响应
+不会自动采用服务器 ETag，防止未经重新查看就盲目重试。
 
 ## 下一模块
 
-下一切片将把 LangGraph 检查点迁移到 `PostgresSaver`，并把项目修订比较放入数据库事务，
-完成多进程部署所需的可靠并发写入；随后接入对象存储、后台任务，并补充真实 PostgreSQL、
-真实模型集成测试、组织模板、预注册与伦理材料导出。
+下一切片将加入 SQLite 到 PostgreSQL 的可审计数据导入和真实 PostgreSQL 容器集成测试；
+随后接入对象存储、后台任务，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
 

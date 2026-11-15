@@ -1,12 +1,10 @@
 import os
-import sqlite3
 from contextlib import asynccontextmanager
 
 os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from langgraph.checkpoint.sqlite import SqliteSaver
 
 from app.adapters.openai_problem_framer import OpenAIProblemFramer
 from app.adapters.decision_package_exporter import DecisionPackageExporter
@@ -43,6 +41,7 @@ from app.adapters.problem_framer import RuleBasedProblemFramer
 from app.adapters.pypdf_parser import PypdfTextExtractor
 from app.adapters.power_calculator import StatsmodelsPowerCalculator
 from app.config import Settings, settings
+from app.checkpoint_runtime import build_checkpoint_runtime
 from app.domain.ports import ProblemFramer
 from app.persistence import build_persistence
 from app.transport.evidence_http import create_evidence_router
@@ -98,11 +97,12 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         session_hours=app_settings.session_hours,
     )
     identity_http = IdentityHttp(identity_workflow)
-    checkpoint_connection = sqlite3.connect(
-        app_settings.checkpoint_database_path,
-        check_same_thread=False,
-    )
-    checkpointer = SqliteSaver(checkpoint_connection)
+    try:
+        checkpoint_runtime = build_checkpoint_runtime(app_settings)
+    except Exception:
+        persistence.close()
+        raise
+    checkpointer = checkpoint_runtime.saver
     framer, model_generator = build_problem_framer(app_settings)
     workflow = ProjectWorkflow(framer, store, checkpointer)
     evidence_planner = (
@@ -197,20 +197,25 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         recommendation_workflow,
     )
     revision_workflow = ProjectRevisionWorkflow(workspace_workflow)
-    revision_http = ProjectRevisionHttp(revision_workflow)
+    revision_http = ProjectRevisionHttp(
+        revision_workflow,
+        persistence.project_write_lock,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
-        yield
-        checkpoint_connection.close()
-        persistence.close()
-        if model_generator is not None:
-            model_generator.close()
-        literature_search.close()
+        try:
+            yield
+        finally:
+            checkpoint_runtime.close()
+            persistence.close()
+            if model_generator is not None:
+                model_generator.close()
+            literature_search.close()
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.15.0",
+        version="0.16.0",
         lifespan=lifespan,
     )
     application.add_middleware(

@@ -1,5 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -9,6 +10,10 @@ from sqlalchemy.pool import StaticPool
 from app.adapters.postgres_stores import (
     PostgresIdentityStore,
     PostgresProjectStore,
+)
+from app.adapters.project_write_lock import (
+    PostgresProjectWriteLock,
+    project_advisory_lock_key,
 )
 from app.config import Settings
 from app.database_migrations import (
@@ -116,6 +121,7 @@ def test_persistence_factory_selects_postgres_without_exposing_password(
     try:
         assert bundle.backend == "postgresql"
         assert bundle.project_store.__class__.__name__ == "PostgresProjectStore"
+        assert bundle.project_write_lock.__class__.__name__ == "PostgresProjectWriteLock"
         assert "secret" not in repr(bundle)
     finally:
         bundle.close()
@@ -148,3 +154,21 @@ def test_postgres_urls_select_the_psycopg_driver(
     normalized: str,
 ) -> None:
     assert normalize_sqlalchemy_database_url(provided) == normalized
+
+
+def test_postgres_project_lock_uses_stable_transaction_advisory_key() -> None:
+    project_id = uuid4()
+    engine = MagicMock()
+    connection = engine.connect.return_value.__enter__.return_value
+    lock = PostgresProjectWriteLock(engine)
+
+    with lock.hold(project_id):
+        pass
+
+    statement, parameters = connection.execute.call_args.args
+    assert "pg_advisory_xact_lock" in str(statement)
+    assert parameters == {"lock_key": project_advisory_lock_key(project_id)}
+    assert -(2**63) <= parameters["lock_key"] < 2**63
+    assert project_advisory_lock_key(project_id) == project_advisory_lock_key(
+        project_id
+    )

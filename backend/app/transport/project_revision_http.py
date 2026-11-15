@@ -1,6 +1,5 @@
 import re
 from collections.abc import Iterator
-from threading import Lock
 from uuid import UUID
 
 import anyio
@@ -8,6 +7,8 @@ from fastapi import HTTPException, Request, status
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.adapters.project_write_lock import InProcessProjectWriteLock
+from app.domain.concurrency import ProjectWriteLock
 from app.workflows.project_revision_workflow import (
     ProjectRevisionWorkflow,
     RevisionConflictError,
@@ -21,10 +22,13 @@ _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 
 class ProjectRevisionHttp:
-    def __init__(self, workflow: ProjectRevisionWorkflow) -> None:
+    def __init__(
+        self,
+        workflow: ProjectRevisionWorkflow,
+        write_lock: ProjectWriteLock | None = None,
+    ) -> None:
         self.workflow = workflow
-        self._locks: dict[UUID, Lock] = {}
-        self._locks_guard = Lock()
+        self._write_lock = write_lock or InProcessProjectWriteLock()
 
     def require_current_revision(self, request: Request) -> Iterator[None]:
         if request.method in _SAFE_METHODS:
@@ -35,7 +39,7 @@ class ProjectRevisionHttp:
             yield
             return
         project_id = UUID(project_id_text)
-        with self._lock_for(project_id):
+        with self._write_lock.hold(project_id):
             presented = request.headers.get("if-match")
             if presented is None:
                 current = self.workflow.current_etag(project_id)
@@ -55,11 +59,6 @@ class ProjectRevisionHttp:
                     headers={"ETag": error.current_etag},
                 ) from error
             yield
-
-    def _lock_for(self, project_id: UUID) -> Lock:
-        with self._locks_guard:
-            return self._locks.setdefault(project_id, Lock())
-
 
 class ProjectEtagMiddleware:
     """Attach the post-request project revision without buffering response bodies."""

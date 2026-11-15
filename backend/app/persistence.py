@@ -3,6 +3,7 @@ from typing import Literal
 
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine, make_url
+from sqlalchemy.pool import NullPool
 
 from app.adapters.postgres_stores import (
     PostgresAnalysisStore,
@@ -13,6 +14,10 @@ from app.adapters.postgres_stores import (
     PostgresPreparationStore,
     PostgresProjectStore,
     PostgresRecommendationStore,
+)
+from app.adapters.project_write_lock import (
+    InProcessProjectWriteLock,
+    PostgresProjectWriteLock,
 )
 from app.adapters.sqlite_analysis_store import SQLiteAnalysisStore
 from app.adapters.sqlite_dataset_store import SQLiteDatasetStore
@@ -27,6 +32,7 @@ from app.database_migrations import (
     DatabaseMigrationManager,
     normalize_sqlalchemy_database_url,
 )
+from app.domain.concurrency import ProjectWriteLock
 from app.domain.dataset_ports import DatasetStore
 from app.domain.evidence_ports import EvidenceStore
 from app.domain.experiment_ports import ExperimentStore
@@ -52,9 +58,13 @@ class PersistenceBundle:
     analysis_store: AnalysisStore
     recommendation_store: RecommendationStore
     identity_store: IdentityStore
+    project_write_lock: ProjectWriteLock
     _engine: Engine | None = field(default=None, repr=False)
+    _lock_engine: Engine | None = field(default=None, repr=False)
 
     def close(self) -> None:
+        if self._lock_engine is not None:
+            self._lock_engine.dispose()
         if self._engine is not None:
             self._engine.dispose()
 
@@ -72,6 +82,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
             analysis_store=SQLiteAnalysisStore(database_path),
             recommendation_store=SQLiteRecommendationStore(database_path),
             identity_store=SQLiteIdentityStore(database_path),
+            project_write_lock=InProcessProjectWriteLock(),
         )
 
     raw_database_url = app_settings.database_url.get_secret_value()
@@ -83,6 +94,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
 
     DatabaseMigrationManager(database_url).upgrade()
     engine = create_engine(database_url, pool_pre_ping=True)
+    lock_engine = create_engine(database_url, poolclass=NullPool)
     return PersistenceBundle(
         backend="postgresql",
         project_store=PostgresProjectStore(engine),
@@ -93,5 +105,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
         analysis_store=PostgresAnalysisStore(engine),
         recommendation_store=PostgresRecommendationStore(engine),
         identity_store=PostgresIdentityStore(engine),
+        project_write_lock=PostgresProjectWriteLock(lock_engine),
         _engine=engine,
+        _lock_engine=lock_engine,
     )
