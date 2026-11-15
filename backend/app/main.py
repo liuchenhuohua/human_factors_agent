@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 
 os.environ.setdefault("LANGGRAPH_STRICT_MSGPACK", "true")
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langgraph.checkpoint.sqlite import SqliteSaver
 
@@ -49,6 +49,7 @@ from app.adapters.sqlite_recommendation_store import SQLiteRecommendationStore
 from app.adapters.sqlite_experiment_store import SQLiteExperimentStore
 from app.adapters.sqlite_project_store import SQLiteProjectStore
 from app.adapters.sqlite_preparation_store import SQLitePreparationStore
+from app.adapters.sqlite_identity_store import SQLiteIdentityStore
 from app.config import Settings, settings
 from app.domain.ports import ProblemFramer
 from app.transport.evidence_http import create_evidence_router
@@ -59,6 +60,7 @@ from app.transport.experiment_http import create_experiment_router
 from app.transport.preparation_http import create_preparation_router
 from app.transport.http import create_router
 from app.transport.workspace_http import create_workspace_router
+from app.transport.identity_http import IdentityHttp, create_identity_router
 from app.workflows.evidence_workflow import EvidenceWorkflow
 from app.workflows.dataset_workflow import DatasetWorkflow
 from app.workflows.analysis_workflow import AnalysisWorkflow
@@ -67,6 +69,7 @@ from app.workflows.experiment_workflow import ExperimentWorkflow
 from app.workflows.preparation_workflow import PreparationWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
 from app.workflows.workspace_workflow import ProjectWorkspaceWorkflow
+from app.workflows.identity_workflow import IdentityWorkflow
 
 
 def build_problem_framer(
@@ -91,6 +94,11 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     dataset_store = SQLiteDatasetStore(app_settings.database_path)
     analysis_store = SQLiteAnalysisStore(app_settings.database_path)
     recommendation_store = SQLiteRecommendationStore(app_settings.database_path)
+    identity_workflow = IdentityWorkflow(
+        SQLiteIdentityStore(app_settings.database_path),
+        session_hours=app_settings.session_hours,
+    )
+    identity_http = IdentityHttp(identity_workflow)
     checkpoint_connection = sqlite3.connect(
         app_settings.checkpoint_database_path,
         check_same_thread=False,
@@ -200,7 +208,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.11.0",
+        version="0.12.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -210,24 +218,54 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    application.include_router(create_router(workflow), prefix="/api")
+    secured = [Depends(identity_http.require_project_access)]
     application.include_router(
-        create_evidence_router(evidence_workflow), prefix="/api"
-    )
-    application.include_router(
-        create_experiment_router(experiment_workflow), prefix="/api"
-    )
-    application.include_router(
-        create_preparation_router(preparation_workflow), prefix="/api"
-    )
-    application.include_router(create_dataset_router(dataset_workflow), prefix="/api")
-    application.include_router(create_analysis_router(analysis_workflow), prefix="/api")
-    application.include_router(
-        create_recommendation_router(recommendation_workflow), prefix="/api"
-    )
-    application.include_router(
-        create_workspace_router(workspace_workflow, DecisionPackageExporter()),
+        create_identity_router(identity_workflow, identity_http, workflow),
         prefix="/api",
+    )
+    application.include_router(
+        create_router(workflow, identity_workflow, identity_http),
+        prefix="/api",
+    )
+    application.include_router(
+        create_evidence_router(evidence_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_experiment_router(experiment_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_preparation_router(preparation_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_dataset_router(dataset_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_analysis_router(analysis_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_recommendation_router(recommendation_workflow),
+        prefix="/api",
+        dependencies=secured,
+    )
+    application.include_router(
+        create_workspace_router(
+            workspace_workflow,
+            DecisionPackageExporter(),
+            identity_workflow,
+            identity_http,
+        ),
+        prefix="/api",
+        dependencies=secured,
     )
     return application
 

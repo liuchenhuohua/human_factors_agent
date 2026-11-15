@@ -1,24 +1,33 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from app.adapters.decision_package_exporter import (
     DecisionPackageError,
     DecisionPackageExporter,
 )
 from app.domain.workspace import ProjectSummary, ProjectWorkspaceSnapshot
+from app.domain.identity import UserAccount
+from app.transport.identity_http import IdentityHttp
+from app.workflows.identity_workflow import IdentityWorkflow
 from app.workflows.workspace_workflow import ProjectWorkspaceWorkflow
 
 
 def create_workspace_router(
     workflow: ProjectWorkspaceWorkflow,
     exporter: DecisionPackageExporter,
+    identity: IdentityWorkflow | None = None,
+    identity_http: IdentityHttp | None = None,
 ) -> APIRouter:
     router = APIRouter()
+    current_user = identity_http.current_user if identity_http is not None else _anonymous
 
     @router.get("/workspaces", response_model=list[ProjectSummary])
-    def list_workspaces() -> list[ProjectSummary]:
-        return workflow.list()
+    def list_workspaces(
+        user: UserAccount | None = Depends(current_user),
+    ) -> list[ProjectSummary]:
+        allowed = identity.project_ids(user) if identity is not None and user else None
+        return workflow.list() if allowed is None else workflow.list(allowed)
 
     @router.get(
         "/projects/{project_id}/workspace",
@@ -55,6 +64,10 @@ def create_workspace_router(
         )
 
     return router
+
+
+def _anonymous() -> None:
+    return None
 
 
 def _get_workspace(

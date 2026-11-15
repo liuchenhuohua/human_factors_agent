@@ -34,10 +34,11 @@ class ProjectWorkspaceWorkflow:
         self._analysis_workflow = analysis_workflow
         self._recommendation_workflow = recommendation_workflow
 
-    def list(self) -> list[ProjectSummary]:
+    def list(self, project_ids: set[UUID] | None = None) -> list[ProjectSummary]:
         summaries = [
             self._summary(self.get(project.id))
             for project in self._project_workflow.list()
+            if project_ids is None or project.id in project_ids
         ]
         return sorted(summaries, key=lambda item: item.updated_at, reverse=True)
 

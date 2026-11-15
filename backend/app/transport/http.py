@@ -1,8 +1,9 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.domain.ports import ProblemFramingError
+from app.domain.identity import UserAccount
 from app.domain.project import (
     ClarificationSubmission,
     ProblemFrameContent,
@@ -12,23 +13,48 @@ from app.domain.project import (
     RevisionRequest,
 )
 from app.workflows.project_workflow import ProjectWorkflow
+from app.transport.identity_http import IdentityHttp
+from app.workflows.identity_workflow import IdentityWorkflow
 
 
-def create_router(workflow: ProjectWorkflow) -> APIRouter:
-    router = APIRouter()
+def create_router(
+    workflow: ProjectWorkflow,
+    identity: IdentityWorkflow | None = None,
+    identity_http: IdentityHttp | None = None,
+) -> APIRouter:
+    dependencies = (
+        [Depends(identity_http.require_project_access)]
+        if identity_http is not None
+        else []
+    )
+    router = APIRouter(dependencies=dependencies)
+    current_user = identity_http.current_user if identity_http is not None else _anonymous
 
     @router.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
 
     @router.get("/projects", response_model=list[Project])
-    def list_projects() -> list[Project]:
-        return workflow.list()
+    def list_projects(
+        user: UserAccount | None = Depends(current_user),
+    ) -> list[Project]:
+        projects = workflow.list()
+        if identity is None or user is None:
+            return projects
+        identity.claim_unowned_projects(user, [project.id for project in projects])
+        allowed = identity.project_ids(user)
+        return [project for project in projects if project.id in allowed]
 
     @router.post("/projects", response_model=Project, status_code=status.HTTP_201_CREATED)
-    def create_project(intake: ProjectIntake) -> Project:
+    def create_project(
+        intake: ProjectIntake,
+        user: UserAccount | None = Depends(current_user),
+    ) -> Project:
         try:
-            return workflow.start(intake)
+            project = workflow.start(intake)
+            if identity is not None and user is not None:
+                identity.assign_project(user, project.id)
+            return project
         except ProblemFramingError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
 
@@ -76,6 +102,10 @@ def create_router(workflow: ProjectWorkflow) -> APIRouter:
         return workflow.approve_problem_frame(project_id)
 
     return router
+
+
+def _anonymous() -> None:
+    return None
 
 
 def require_project(workflow: ProjectWorkflow, project_id: UUID) -> Project:

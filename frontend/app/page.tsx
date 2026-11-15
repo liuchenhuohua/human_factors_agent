@@ -558,6 +558,20 @@ type ProjectWorkspaceSnapshot = {
   retrieved_at: string;
 };
 
+type UserAccount = {
+  id: string;
+  email: string;
+  is_admin: boolean;
+  created_at: string;
+};
+
+type AuthSession = {
+  access_token: string;
+  token_type: "bearer";
+  expires_at: string;
+  user: UserAccount;
+};
+
 const apiBase = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
 export default function Home() {
@@ -574,10 +588,50 @@ export default function Home() {
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
+  const [authReady, setAuthReady] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetch(`${apiBase}/api/workspaces`)
+    const storedToken = window.localStorage.getItem("hfa_access_token");
+    if (!storedToken) {
+      queueMicrotask(() => {
+        if (active) setAuthReady(true);
+      });
+      return () => {
+        active = false;
+      };
+    }
+    fetch(`${apiBase}/api/auth/session`, {
+      headers: { Authorization: `Bearer ${storedToken}` },
+    })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("会话已失效");
+        return (await response.json()) as UserAccount;
+      })
+      .then((user) => {
+        if (!active) return;
+        setAccessToken(storedToken);
+        setCurrentUser(user);
+      })
+      .catch(() => {
+        window.localStorage.removeItem("hfa_access_token");
+      })
+      .finally(() => {
+        if (active) setAuthReady(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!accessToken || !currentUser) return;
+    let active = true;
+    fetch(`${apiBase}/api/workspaces`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error("历史项目读取失败。");
         return (await response.json()) as ProjectSummary[];
@@ -585,16 +639,73 @@ export default function Home() {
       .then((summaries) => {
         if (active) setProjectSummaries(summaries);
       })
-      .catch(() => {
-        if (active) setProjectSummaries([]);
+      .catch((caught) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : "历史项目读取失败。");
+        }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [accessToken, currentUser]);
+
+  function authorizedFetch(input: RequestInfo | URL, init: RequestInit = {}) {
+    const headers = new Headers(init.headers);
+    if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
+    return fetch(input, { ...init, headers });
+  }
+
+  async function submitAuthentication(
+    mode: "register" | "login",
+    email: string,
+    password: string,
+  ) {
+    setLoading(true);
+    setError(null);
+    try {
+      const response = await fetch(`${apiBase}/api/auth/${mode}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "登录失败，请检查输入。 ");
+      }
+      const session = (await response.json()) as AuthSession;
+      window.localStorage.setItem("hfa_access_token", session.access_token);
+      setAccessToken(session.access_token);
+      setCurrentUser(session.user);
+      setProjectSummaries([]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function logout() {
+    if (accessToken) {
+      await authorizedFetch(`${apiBase}/api/auth/logout`, { method: "POST" }).catch(
+        () => null,
+      );
+    }
+    window.localStorage.removeItem("hfa_access_token");
+    setAccessToken(null);
+    setCurrentUser(null);
+    setProjectSummaries([]);
+    setProject(null);
+    setEvidence(null);
+    setExperimentPlan(null);
+    setPreparation(null);
+    setDatasetRegistry(null);
+    setAnalysisWorkspace(null);
+    setRecommendationReport(null);
+    setError(null);
+  }
 
   async function refreshWorkspaces() {
-    const response = await fetch(`${apiBase}/api/workspaces`);
+    const response = await authorizedFetch(`${apiBase}/api/workspaces`);
     if (response.ok) {
       setProjectSummaries((await response.json()) as ProjectSummary[]);
     }
@@ -604,7 +715,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}/api/projects/${projectId}/workspace`);
+      const response = await authorizedFetch(`${apiBase}/api/projects/${projectId}/workspace`);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "项目恢复失败。");
@@ -631,7 +742,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(
+      const response = await authorizedFetch(
         `${apiBase}/api/projects/${project.id}/decision-package.${format}`,
       );
       if (!response.ok) {
@@ -656,7 +767,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "请求失败，请检查后端状态。");
@@ -748,7 +859,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "文献工作流请求失败。");
@@ -870,7 +981,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "实验设计请求失败。");
@@ -910,7 +1021,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "研究执行准备请求失败。");
@@ -982,7 +1093,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(
+      const response = await authorizedFetch(
         `${apiBase}/api/projects/${project.id}/study-preparation/template.csv`,
       );
       if (!response.ok) {
@@ -1007,7 +1118,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "数据集请求失败。");
@@ -1054,7 +1165,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(
+      const response = await authorizedFetch(
         `${apiBase}/api/projects/${project.id}/datasets/${dataset.id}/source.csv`,
       );
       if (!response.ok) {
@@ -1079,7 +1190,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "统计分析请求失败。");
@@ -1141,7 +1252,7 @@ export default function Home() {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`${apiBase}${path}`, init);
+      const response = await authorizedFetch(`${apiBase}${path}`, init);
       if (!response.ok) {
         const body = await response.json().catch(() => null);
         throw new Error(body?.detail ?? "人因建议请求失败。");
@@ -1178,6 +1289,24 @@ export default function Home() {
     if (updated) await refreshWorkspaces();
   }
 
+  if (!authReady) {
+    return (
+      <main className="auth-shell">
+        <div className="auth-loading">正在恢复安全会话…</div>
+      </main>
+    );
+  }
+
+  if (!currentUser || !accessToken) {
+    return (
+      <AuthGate
+        error={error}
+        loading={loading}
+        onSubmit={submitAuthentication}
+      />
+    );
+  }
+
   return (
     <main>
       <header className="hero">
@@ -1186,9 +1315,15 @@ export default function Home() {
           <h1>把现场痛点，变成可验证的人因问题。</h1>
           <p>Agent 先澄清关键信息，再生成可编辑、可追溯的问题界定。</p>
         </div>
-        <div className="status-card">
-          <span className="status-dot" />
-          证据驱动研究工作流
+        <div className="account-card">
+          <div>
+            <span className="status-dot" />
+            <span>
+              <strong>{currentUser.email}</strong>
+              安全研究工作区
+            </span>
+          </div>
+          <button onClick={logout}>退出</button>
         </div>
       </header>
 
@@ -1469,6 +1604,87 @@ export default function Home() {
           {error && <div className="error-box">{error}</div>}
         </section>
       </div>
+    </main>
+  );
+}
+
+function AuthGate({
+  loading,
+  error,
+  onSubmit,
+}: {
+  loading: boolean;
+  error: string | null;
+  onSubmit: (
+    mode: "register" | "login",
+    email: string,
+    password: string,
+  ) => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"register" | "login">("login");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    await onSubmit(
+      mode,
+      String(form.get("email") ?? ""),
+      String(form.get("password") ?? ""),
+    );
+  }
+
+  return (
+    <main className="auth-shell">
+      <section className="auth-card">
+        <div className="auth-intro">
+          <span className="eyebrow">HUMAN FACTORS RESEARCH COPILOT</span>
+          <h1>你的研究证据，属于你的安全工作区。</h1>
+          <p>登录后继续历史项目，或创建首个本地账户接管升级前的研究记录。</p>
+          <div className="auth-assurance">
+            <span>本地密码摘要</span>
+            <span>隔离项目权限</span>
+            <span>可撤销会话</span>
+          </div>
+        </div>
+        <div className="auth-form-panel">
+          <span className="section-kicker">{mode === "login" ? "账户登录" : "创建账户"}</span>
+          <h2>{mode === "login" ? "回到研究工作台" : "建立个人研究空间"}</h2>
+          <form onSubmit={submit}>
+            <label>
+              邮箱
+              <input
+                autoComplete="email"
+                name="email"
+                placeholder="researcher@example.com"
+                required
+                type="email"
+              />
+            </label>
+            <label>
+              密码 <small>至少 12 个字符</small>
+              <input
+                autoComplete={mode === "login" ? "current-password" : "new-password"}
+                minLength={12}
+                name="password"
+                required
+                type="password"
+              />
+            </label>
+            <button className="primary-button" disabled={loading} type="submit">
+              {loading ? "正在验证…" : mode === "login" ? "安全登录" : "创建并进入"}
+              <span>→</span>
+            </button>
+          </form>
+          {error && <div className="error-box">{error}</div>}
+          <button
+            className="auth-mode-switch"
+            onClick={() => setMode((current) => current === "login" ? "register" : "login")}
+            type="button"
+          >
+            {mode === "login" ? "首次使用？创建本地账户" : "已有账户？返回登录"}
+          </button>
+        </div>
+      </section>
     </main>
   );
 }

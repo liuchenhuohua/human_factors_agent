@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     max_pdf_pages: int = 250
     dataset_storage_path: Path = Path("data/datasets")
     max_csv_upload_mb: int = 20
+    session_hours: int = 168
 
     model_config = SettingsConfigDict(env_prefix="HFA_", env_file=".env")
 
