@@ -102,6 +102,33 @@ docker compose -f compose.postgres.yml down
 `HFA_DATABASE_PATH` 被忽略。Alembic 命令也会自动读取相同配置。该设置只切换存储位置，
 不会自动把已有 SQLite 记录复制到 PostgreSQL。
 
+### 将现有 SQLite 领域数据导入 PostgreSQL
+
+先停止旧后端并备份 `human_factors.db`，然后在 `backend/.env` 中同时保留源文件路径并配置
+目标 PostgreSQL URL。首次 dry-run 前先初始化目标 schema：
+
+```powershell
+cd backend
+uv run alembic upgrade head
+uv run python -m app.cli.migrate_sqlite_to_postgres --source human_factors.db
+```
+
+dry-run 只比较两端并输出 JSON 报告，不写入 PostgreSQL。确认没有冲突后执行：
+
+```powershell
+uv run python -m app.cli.migrate_sqlite_to_postgres `
+  --source human_factors.db `
+  --apply `
+  --report migration-report.json
+```
+
+导入在一个事务中完成。同主键同内容会安全跳过；同主键不同内容或唯一邮箱冲突会让整批
+保持零写入，并只在报告中记录不可逆推出原值的键指纹。命令返回码为：`0` 成功、`2` 存在
+冲突、`1` 执行错误。目标数据库密码不会写入报告。
+
+该命令迁移账户、会话、项目所有权和所有结构化研究产物，但不复制 PDF、CSV 原始文件或
+LangGraph 检查点。源 SQLite 文件始终以只读方式打开，也不会删除。
+
 SQLite 模式使用独立的 `SqliteSaver` 检查点文件；PostgreSQL 模式会自动切换到
 `PostgresSaver` 并执行其官方表结构初始化。切换数据库不会自动复制已有检查点。
 
@@ -166,12 +193,12 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 质量报告、版本审批、失效检测、统计计划、假设检验、效应量、诊断、人因结论与行动建议，
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
 ETag 乐观并发冲突检测、Alembic 新旧数据库迁移、SQLite/PostgreSQL 持久化选择、
-PostgresSaver 生命周期，以及 PostgreSQL 跨进程项目写锁。
+PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计的 SQLite 领域数据导入。
 
 ## 当前限制
 
-- 领域数据库与 LangGraph 检查点都支持 SQLite/PostgreSQL，但尚未实现现有 SQLite 领域数据
-  和检查点的一键迁移；
+- 结构化领域数据支持从 SQLite 事务化导入 PostgreSQL，但 LangGraph 检查点、PDF 和 CSV
+  原始文件尚未提供统一迁移命令；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

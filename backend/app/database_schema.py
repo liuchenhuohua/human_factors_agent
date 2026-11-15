@@ -97,3 +97,17 @@ project_owners = sa.Table(
     sa.Column("claimed_at", sa.Text(), nullable=False),
 )
 sa.Index("project_owners_user_id", project_owners.c.user_id)
+
+
+DOMAIN_TABLES = (
+    user_accounts,
+    projects,
+    evidence_reviews,
+    experiment_plans,
+    study_preparations,
+    dataset_registries,
+    analysis_workspaces,
+    recommendation_reports,
+    auth_sessions,
+    project_owners,
+)

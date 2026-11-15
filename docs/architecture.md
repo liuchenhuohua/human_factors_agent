@@ -88,6 +88,25 @@ PostgreSQL 模式使用 `PostgresSaver.from_conn_string`，启动时执行幂等
 严格 MessagePack 反序列化限制仍由 `LANGGRAPH_STRICT_MSGPACK=true` 启用。领域 Alembic 历史与
 LangGraph 自身的 checkpoint migrations 相互独立。
 
+### SQLite 领域数据导入
+
+```text
+SQLite（只读）
+   |
+   v
+DomainDataImporter ── 主键 / 唯一约束 / 行内容 / SHA-256 预检
+   |                                      |
+   | 无冲突                               | 有冲突
+   v                                      v
+PostgreSQL 单事务插入                 零写入 + 键指纹报告
+```
+
+`DomainDataImporter` 只复制领域 schema 中显式登记的表，不解释或重新生成 JSON 产物。dry-run
+比较源与目标并生成表级行数和校验和；apply 模式在 PostgreSQL 中先锁定全部领域表，再在一个
+事务中插入缺失记录。相同记录幂等跳过，主键或唯一约束指向不同内容时拒绝整批导入。审计报告
+只包含行数、SHA-256 和冲突键指纹，数据库密码由 SQLAlchemy URL 脱敏。PDF、CSV 和 LangGraph
+检查点具有不同的存储与版本语义，不混入这一导入事务。
+
 ## 文献证据工作流
 
 ```text
@@ -402,6 +421,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将加入 SQLite 到 PostgreSQL 的可审计数据导入和真实 PostgreSQL 容器集成测试；
-随后接入对象存储、后台任务，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
+下一切片将加入 LangGraph 检查点与本地 PDF/CSV 文件的迁移清单，并在用户允许下载镜像后
+执行真实 PostgreSQL 容器集成测试；随后接入对象存储、后台任务，并补充真实模型集成测试、
+组织模板、预注册与伦理材料导出。
 
