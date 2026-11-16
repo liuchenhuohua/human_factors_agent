@@ -231,6 +231,80 @@ class MigrationBundleVerifier:
             database_tables_verified=verified_tables,
         )
 
+    def extract_verified(
+        self,
+        bundle_path: Path,
+        destination: Path,
+    ) -> MigrationBundleManifest:
+        """Verify a bundle and materialize its declared payload safely."""
+        bundle_path = bundle_path.expanduser().resolve()
+        destination = destination.expanduser().resolve()
+        self.verify(bundle_path)
+        if destination.exists() and any(destination.iterdir()):
+            raise MigrationBundleError(
+                f"Bundle extraction destination is not empty: {destination}"
+            )
+        destination.mkdir(parents=True, exist_ok=True)
+
+        try:
+            with zipfile.ZipFile(bundle_path) as archive:
+                infos = archive.infolist()
+                names = [info.filename for info in infos]
+                if len(names) != len(set(names)):
+                    raise MigrationBundleError(
+                        "Migration bundle changed while extracting"
+                    )
+                for info in infos:
+                    _validate_archive_entry(info)
+                manifest = MigrationBundleManifest.model_validate_json(
+                    archive.read(MANIFEST_PATH)
+                )
+                expected_names = {
+                    MANIFEST_PATH,
+                    *(record.path for record in manifest.files),
+                }
+                if set(names) != expected_names:
+                    raise MigrationBundleError(
+                        "Migration bundle changed while extracting"
+                    )
+                total_bytes = 0
+                for record in manifest.files:
+                    target = destination.joinpath(*PurePosixPath(record.path).parts)
+                    if not target.resolve().is_relative_to(destination):
+                        raise MigrationBundleError(
+                            f"Unsafe path in migration bundle: {record.path}"
+                        )
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    digest = hashlib.sha256()
+                    size = 0
+                    with archive.open(record.path) as source, target.open("xb") as output:
+                        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                            size += len(chunk)
+                            digest.update(chunk)
+                            output.write(chunk)
+                    if size != record.size or digest.hexdigest() != record.sha256:
+                        raise MigrationBundleError(
+                            f"Migration bundle changed while extracting: {record.path}"
+                        )
+                    total_bytes += size
+                if total_bytes != manifest.total_bytes:
+                    raise MigrationBundleError(
+                        "Migration bundle changed while extracting"
+                    )
+                for database in manifest.databases:
+                    snapshot = destination.joinpath(
+                        *PurePosixPath(database.path).parts
+                    )
+                    if _inspect_sqlite_database(snapshot) != database.table_rows:
+                        raise MigrationBundleError(
+                            f"Database table counts do not match: {database.path}"
+                        )
+        except (KeyError, ValueError, zipfile.BadZipFile) as error:
+            raise MigrationBundleError(
+                "Migration bundle changed while extracting"
+            ) from error
+        return manifest
+
     @staticmethod
     def _verify_database_snapshots(
         archive: zipfile.ZipFile,

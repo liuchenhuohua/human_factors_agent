@@ -119,6 +119,34 @@ PostgreSQL 单事务插入                 零写入 + 键指纹报告
 表行数核对。迁移包因此既是后续恢复输入，也是生成时点的可审计证据；它仍可能包含敏感数据，
 必须由操作人员单独保护。
 
+### 完整迁移包恢复
+
+```text
+迁移 ZIP ── 路径 / SHA-256 / SQLite 完整性验证
+   |
+   v
+统一预检 ── DomainDataImporter ──────> PostgreSQL 领域表
+   |      ├─ CheckpointDataImporter ─> PostgresSaver
+   |      └─ BundleStorageRestorer ──> 本地 PDF / CSV
+   |
+   ├─ 任一冲突：零业务数据写入 + 审计报告
+   └─ 无冲突且 --apply：依次执行，可重复安全重跑
+```
+
+`MigrationBundleRestorer` 是恢复编排 seam，先把经过二次校验的声明文件安全展开到临时目录，
+再让三类专用导入器各自解释存储语义。领域记录继续使用表级事务和冲突指纹；文件通过哈希区分
+相同内容与同路径冲突，并以不覆盖目标的方式发布。SQLite 只读连接显式关闭，避免 Windows
+在恢复结束时仍锁定临时快照。
+
+`CheckpointDataImporter` 不使用会丢失 `task_path` 的通用 `pending_writes` 视图，而是从受验证
+的 SQLite 快照读取 checkpoint、parent checkpoint、task path、task id、写入序号和序列化值，
+再通过目标 saver 的 `put` / `put_writes` 接口重建历史。MessagePack 使用显式安全类型白名单。
+目标已存在同 ID 检查点时，会同时比较状态、元数据、父节点和 pending writes；差异会停止整批。
+
+领域事务、PostgresSaver 与文件系统无法组成一个全局 ACID 事务。编排器因此先做全量预检，
+再按可幂等重跑的阶段执行：已恢复的相同内容下次自动跳过，差异不会被覆盖。报告明确区分
+planned、restored、identical 和 conflicts，源 ZIP 始终保持只读。
+
 ## 文献证据工作流
 
 ```text
@@ -433,7 +461,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将实现从迁移包恢复 PostgresSaver 检查点和对象存储文件，并在用户允许下载镜像后
-执行真实 PostgreSQL 容器集成测试；随后接入后台任务，并补充真实模型集成测试、组织模板、
-预注册与伦理材料导出。
+下一切片将在用户允许下载镜像后执行真实 PostgreSQL 容器端到端恢复测试，并为迁移报告加入
+可机器校验的恢复后计数；随后抽象 S3 兼容对象存储、接入后台任务，并补充真实模型集成测试、
+组织模板、预注册与伦理材料导出。
 

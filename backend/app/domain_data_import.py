@@ -1,6 +1,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -58,7 +59,7 @@ class DomainDataImporter:
 
         source_uri = f"file:{self._source_path.as_posix()}?mode=ro"
         try:
-            with sqlite3.connect(source_uri, uri=True) as source:
+            with closing(sqlite3.connect(source_uri, uri=True)) as source:
                 source.row_factory = sqlite3.Row
                 source_tables = _sqlite_table_names(source)
                 with self._target_engine.connect() as target:
