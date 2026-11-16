@@ -129,6 +129,28 @@ uv run python -m app.cli.migrate_sqlite_to_postgres `
 该命令迁移账户、会话、项目所有权和所有结构化研究产物，但不复制 PDF、CSV 原始文件或
 LangGraph 检查点。源 SQLite 文件始终以只读方式打开，也不会删除。
 
+### 创建完整迁移快照包
+
+完整迁移包通过 SQLite backup 生成一致的领域数据库和 LangGraph 检查点快照，同时复制本地
+PDF、CSV，并为每个文件记录大小和 SHA-256：
+
+```powershell
+cd backend
+uv run python -m app.cli.create_migration_bundle `
+  --output ../human-factors-migration.zip
+```
+
+生成后可以独立验证 ZIP 内容、校验和、SQLite 完整性和表行数：
+
+```powershell
+uv run python -m app.cli.create_migration_bundle `
+  --verify ../human-factors-migration.zip
+```
+
+命令默认拒绝覆盖已有文件；只有显式增加 `--overwrite` 才会替换。快照会把 WAL 中已提交数据
+合并为独立 SQLite 文件，不依赖 `.wal/.shm`。迁移包包含账户记录、会话摘要、研究数据和上传
+文件，属于敏感资料，不应上传到公开仓库或不受控网盘。
+
 SQLite 模式使用独立的 `SqliteSaver` 检查点文件；PostgreSQL 模式会自动切换到
 `PostgresSaver` 并执行其官方表结构初始化。切换数据库不会自动复制已有检查点。
 
@@ -198,7 +220,7 @@ PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计�
 ## 当前限制
 
 - 结构化领域数据支持从 SQLite 事务化导入 PostgreSQL，但 LangGraph 检查点、PDF 和 CSV
-  原始文件尚未提供统一迁移命令；
+  已能生成一致性迁移包，尚未提供从迁移包直接恢复到 PostgresSaver 和对象存储的命令；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

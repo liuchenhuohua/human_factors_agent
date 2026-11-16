@@ -107,6 +107,18 @@ PostgreSQL 单事务插入                 零写入 + 键指纹报告
 只包含行数、SHA-256 和冲突键指纹，数据库密码由 SQLAlchemy URL 脱敏。PDF、CSV 和 LangGraph
 检查点具有不同的存储与版本语义，不混入这一导入事务。
 
+### 完整迁移快照
+
+`MigrationBundleBuilder` 使用 SQLite Online Backup API，而不是直接复制可能仍有 WAL 的数据库
+文件。快照被规范化为单文件 journal 模式，再与本地 PDF、CSV 一起写入原子替换的 ZIP。
+`manifest.json` 保存格式版本、每个文件的相对路径、类别、大小、SHA-256，以及两个 SQLite
+快照的表级行数。已存在的输出默认拒绝覆盖，符号链接也被拒绝，避免无意打包存储根之外内容。
+
+`MigrationBundleVerifier` 不信任 ZIP 路径或 manifest：它拒绝绝对路径、`..`、反斜杠、重复路径
+和符号链接，逐文件重新计算哈希，并把数据库解压到临时目录执行 `PRAGMA integrity_check` 和
+表行数核对。迁移包因此既是后续恢复输入，也是生成时点的可审计证据；它仍可能包含敏感数据，
+必须由操作人员单独保护。
+
 ## 文献证据工作流
 
 ```text
@@ -421,7 +433,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将加入 LangGraph 检查点与本地 PDF/CSV 文件的迁移清单，并在用户允许下载镜像后
-执行真实 PostgreSQL 容器集成测试；随后接入对象存储、后台任务，并补充真实模型集成测试、
-组织模板、预注册与伦理材料导出。
+下一切片将实现从迁移包恢复 PostgresSaver 检查点和对象存储文件，并在用户允许下载镜像后
+执行真实 PostgreSQL 容器集成测试；随后接入后台任务，并补充真实模型集成测试、组织模板、
+预注册与伦理材料导出。
 
