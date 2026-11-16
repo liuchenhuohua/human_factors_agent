@@ -40,6 +40,15 @@ class StorageRestoreReport:
 
 
 @dataclass(frozen=True)
+class RestoreVerificationReport:
+    verified: bool
+    domain_table_rows: dict[str, int]
+    checkpoints: int
+    checkpoint_writes: int
+    storage_files: int
+
+
+@dataclass(frozen=True)
 class MigrationBundleRestoreReport:
     mode: str
     status: str
@@ -47,6 +56,7 @@ class MigrationBundleRestoreReport:
     domain: DomainImportReport
     checkpoints: CheckpointImportReport | None
     storage: StorageRestoreReport
+    verification: RestoreVerificationReport | None
 
     @property
     def has_conflicts(self) -> bool:
@@ -218,6 +228,14 @@ class MigrationBundleRestorer:
                     storage = storage_restorer.run(apply=True)
                     has_conflicts = storage.has_conflicts
 
+            verification = None
+            if apply and not has_conflicts:
+                verification = self._verify_restored_data(
+                    domain_importer,
+                    checkpoint_importer,
+                    storage_restorer,
+                )
+
         status = "conflicts" if has_conflicts else "restored" if apply else "planned"
         return MigrationBundleRestoreReport(
             mode="apply" if apply else "dry-run",
@@ -226,6 +244,46 @@ class MigrationBundleRestorer:
             domain=domain,
             checkpoints=checkpoints,
             storage=storage,
+            verification=verification,
+        )
+
+    @staticmethod
+    def _verify_restored_data(
+        domain_importer: DomainDataImporter,
+        checkpoint_importer: CheckpointDataImporter | None,
+        storage_restorer: BundleStorageRestorer,
+    ) -> RestoreVerificationReport:
+        domain = domain_importer.run()
+        checkpoints = checkpoint_importer.run() if checkpoint_importer else None
+        storage = storage_restorer.run()
+        domain_verified = all(
+            table.planned_inserts == 0
+            and not table.conflict_fingerprints
+            and table.identical_rows == table.source_rows
+            for table in domain.tables
+        )
+        checkpoints_verified = checkpoints is None or (
+            checkpoints.planned_checkpoints == 0
+            and not checkpoints.has_conflicts
+            and checkpoints.identical_checkpoints == checkpoints.source_checkpoints
+        )
+        storage_verified = (
+            storage.planned_files == 0
+            and not storage.has_conflicts
+            and storage.identical_files == storage.source_files
+        )
+        if not (domain_verified and checkpoints_verified and storage_verified):
+            raise MigrationBundleError(
+                "Post-restore verification did not match the migration bundle"
+            )
+        return RestoreVerificationReport(
+            verified=True,
+            domain_table_rows={
+                table.table: table.source_rows for table in domain.tables
+            },
+            checkpoints=(checkpoints.source_checkpoints if checkpoints else 0),
+            checkpoint_writes=(checkpoints.source_writes if checkpoints else 0),
+            storage_files=storage.source_files,
         )
 
 

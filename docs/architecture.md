@@ -147,6 +147,17 @@ PostgreSQL 单事务插入                 零写入 + 键指纹报告
 再按可幂等重跑的阶段执行：已恢复的相同内容下次自动跳过，差异不会被覆盖。报告明确区分
 planned、restored、identical 和 conflicts，源 ZIP 始终保持只读。
 
+apply 的最后阶段不是仅信任前面各写入调用的返回值，而是重新从三个目标 seam 读取并对账。
+领域数据要求迁移包中的每一行都被分类为 identical；检查点要求每个 checkpoint 连同父节点和
+pending writes 完全匹配；文件要求每个 manifest 条目都具有相同 SHA-256。审计报告的
+`verification` 同时给出逐表行数、检查点数、pending writes 数和文件数。对账失败会把本次
+命令判定为失败，已完成的幂等阶段保留，修复外部故障后可重新运行。
+
+真实 PostgreSQL 测试位于 `tests/integration/test_postgres_migration_restore.py`。它只在显式设置
+`HFA_TEST_POSTGRES_URL` 时运行，以调用者提供的实例创建随机临时数据库，贯通 Alembic、
+PostgresSaver、文件恢复、恢复后对账与第二次幂等恢复，然后删除临时数据库。默认测试不管理
+Docker 生命周期，也不会触发镜像下载。
+
 ## 文献证据工作流
 
 ```text
@@ -461,7 +472,6 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将在用户允许下载镜像后执行真实 PostgreSQL 容器端到端恢复测试，并为迁移报告加入
-可机器校验的恢复后计数；随后抽象 S3 兼容对象存储、接入后台任务，并补充真实模型集成测试、
-组织模板、预注册与伦理材料导出。
+下一切片将抽象文件存储 seam，为本地文件系统之外增加 S3 兼容对象存储 adapter；随后接入
+后台任务与迁移进度事件，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
 

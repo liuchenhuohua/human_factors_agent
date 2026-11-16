@@ -163,8 +163,16 @@ def test_full_bundle_restore_is_dry_run_safe_and_idempotent(tmp_path: Path) -> N
 
     assert restored.status == "restored"
     assert restored.storage.restored_files == 2
+    assert restored.verification is not None
+    assert restored.verification.verified is True
+    assert restored.verification.domain_table_rows["projects"] == 1
+    assert restored.verification.checkpoints == 2
+    assert restored.verification.checkpoint_writes == 3
+    assert restored.verification.storage_files == 2
     assert repeated.storage.restored_files == 0
     assert repeated.storage.identical_files == 2
+    assert repeated.verification is not None
+    assert repeated.verification.verified is True
     with target_engine.connect() as connection:
         assert connection.execute(
             sa.select(projects.c.id).where(projects.c.id == project_id)
@@ -218,6 +226,7 @@ def test_storage_conflict_blocks_domain_and_checkpoint_restore(tmp_path: Path) -
     ).run(apply=True)
 
     assert report.status == "conflicts"
+    assert report.verification is None
     assert report.storage.conflict_paths == ["documents/paper.pdf"]
     with target_engine.connect() as connection:
         assert connection.execute(sa.select(sa.func.count()).select_from(projects)).scalar_one() == 0

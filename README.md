@@ -174,7 +174,24 @@ uv run python -m app.cli.restore_migration_bundle `
 恢复命令会先验证 ZIP 路径、SHA-256、SQLite 完整性和表行数，再统一预检领域记录、完整
 LangGraph 父子检查点与 pending writes，以及本地 PDF/CSV。相同内容会跳过；任何同键或同路径
 异内容都会使本轮保持零业务数据写入。`--apply` 会在预检通过后依次恢复各部分；各部分均可
-重复执行，因此进程中断后可以安全重跑。源迁移包不会被修改或删除。
+重复执行，因此进程中断后可以安全重跑。写入结束后还会重新读取目标，逐表确认所有源记录均
+为相同内容，并核对检查点、pending writes 和文件数量；对账不通过时命令返回失败。源迁移包
+不会被修改或删除。
+
+真实 PostgreSQL 恢复测试默认跳过，避免测试过程擅自启动容器或下载镜像。已经自行启动本地
+PostgreSQL 后，可以显式运行：
+
+```powershell
+cd backend
+$env:HFA_TEST_POSTGRES_URL = `
+  "postgresql://human_factors:human_factors_dev@localhost:5432/human_factors"
+uv run pytest tests/integration/test_postgres_migration_restore.py -m postgres
+Remove-Item Env:HFA_TEST_POSTGRES_URL
+```
+
+测试会临时创建一个独立数据库，验证 Alembic、领域数据、PostgresSaver、父子检查点、任务路径、
+PDF/CSV、恢复后对账和重复执行，结束时删除该临时数据库。配置的测试账户必须拥有创建数据库
+权限；该环境变量不能指向生产数据库。
 
 SQLite 模式使用独立的 `SqliteSaver` 检查点文件；PostgreSQL 模式会自动切换到
 `PostgresSaver` 并执行其官方表结构初始化。切换数据库不会自动复制已有检查点。
@@ -241,13 +258,13 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
 ETag 乐观并发冲突检测、Alembic 新旧数据库迁移、SQLite/PostgreSQL 持久化选择、
 PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计的 SQLite 领域数据导入。
-迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、本地 PDF/CSV 恢复、冲突零写入
-和重复恢复幂等性。
+迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、本地 PDF/CSV 恢复、恢复后数量
+对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL 端到端用例通过显式环境变量启用。
 
 ## 当前限制
 
 - 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和本地 PDF/CSV 存储；尚未提供 S3 等
-  对象存储适配器，也尚未在 CI 中通过真实 PostgreSQL 容器执行端到端迁移测试；
+  对象存储适配器；真实 PostgreSQL 端到端迁移用例已提供，但 CI 尚未为它提供 PostgreSQL；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；
