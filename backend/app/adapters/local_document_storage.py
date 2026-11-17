@@ -2,15 +2,16 @@ import hashlib
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from app.adapters.local_object_storage import LocalObjectStorage
 from app.domain.evidence import EvidenceDocument
+from app.object_storage import ObjectStorage
 
 
-class LocalDocumentStorage:
-    """Persist uploaded research documents under an opaque, project-scoped key."""
+class ObjectDocumentStorage:
+    """Map evidence-document semantics onto immutable object storage."""
 
-    def __init__(self, root: Path) -> None:
-        self._root = root.resolve()
-        self._root.mkdir(parents=True, exist_ok=True)
+    def __init__(self, objects: ObjectStorage) -> None:
+        self._objects = objects
 
     def save(
         self,
@@ -23,31 +24,33 @@ class LocalDocumentStorage:
     ) -> EvidenceDocument:
         document_id = uuid4()
         storage_key = f"{project_id}/{candidate_id}/{document_id}.pdf"
-        target = (self._root / storage_key).resolve()
-        if not target.is_relative_to(self._root):
-            raise ValueError("Document target escaped the storage root")
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(content)
+        digest = hashlib.sha256(content).hexdigest()
+        self._objects.write(
+            storage_key,
+            content,
+            content_type=content_type,
+            expected_sha256=digest,
+        )
         return EvidenceDocument(
             id=document_id,
             candidate_id=candidate_id,
             filename=Path(filename).name,
             content_type=content_type,
             byte_size=len(content),
-            sha256=hashlib.sha256(content).hexdigest(),
+            sha256=digest,
             storage_key=storage_key,
             page_count=page_count,
         )
 
     def read(self, storage_key: str) -> bytes:
-        target = self._resolve_key(storage_key)
-        return target.read_bytes()
+        return self._objects.read(storage_key)
 
     def delete(self, storage_key: str) -> None:
-        self._resolve_key(storage_key).unlink(missing_ok=True)
+        self._objects.delete(storage_key)
 
-    def _resolve_key(self, storage_key: str) -> Path:
-        target = (self._root / storage_key).resolve()
-        if not target.is_relative_to(self._root):
-            raise ValueError("Document target escaped the storage root")
-        return target
+
+class LocalDocumentStorage(ObjectDocumentStorage):
+    """Backward-compatible local adapter for evidence documents."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(LocalObjectStorage(root))

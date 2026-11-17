@@ -11,6 +11,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from psycopg import sql
 from sqlalchemy.engine import make_url
 
+from app.adapters.local_object_storage import LocalObjectStorage
 from app.database_migrations import (
     DatabaseMigrationManager,
     normalize_sqlalchemy_database_url,
@@ -77,8 +78,8 @@ def test_verified_bundle_restores_to_real_postgres(
                 bundle,
                 engine,
                 checkpointer,
-                documents,
-                datasets,
+                LocalObjectStorage(documents),
+                LocalObjectStorage(datasets),
             )
 
             restored = restorer.run(apply=True)

@@ -5,6 +5,7 @@ from uuid import uuid4
 import sqlalchemy as sa
 from langgraph.checkpoint.sqlite import SqliteSaver
 
+from app.adapters.local_object_storage import LocalObjectStorage
 from app.checkpoint_data_import import CheckpointDataImporter
 from app.database_schema import metadata, projects
 from app.migration_bundle import MigrationBundleBuilder
@@ -148,8 +149,8 @@ def test_full_bundle_restore_is_dry_run_safe_and_idempotent(tmp_path: Path) -> N
         bundle,
         target_engine,
         target_checkpointer,
-        target_documents,
-        target_datasets,
+        LocalObjectStorage(target_documents),
+        LocalObjectStorage(target_datasets),
     )
 
     planned = restorer.run()
@@ -221,8 +222,8 @@ def test_storage_conflict_blocks_domain_and_checkpoint_restore(tmp_path: Path) -
         bundle,
         target_engine,
         target_checkpointer,
-        target_documents,
-        tmp_path / "target-datasets",
+        LocalObjectStorage(target_documents),
+        LocalObjectStorage(tmp_path / "target-datasets"),
     ).run(apply=True)
 
     assert report.status == "conflicts"

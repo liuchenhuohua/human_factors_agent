@@ -218,6 +218,14 @@ PDF 默认保存在 `backend/data/uploads`，单个文件上限为 25 MB、250 �
 CSV 原始数据默认保存在 `backend/data/datasets`，单个文件上限为 20 MB。可以通过
 `HFA_DATASET_STORAGE_PATH` 和 `HFA_MAX_CSV_UPLOAD_MB` 调整；该目录同样不会进入 Git。
 
+PDF、CSV 和迁移恢复现在共用不可变 `ObjectStorage` 接口。默认的 `LocalObjectStorage` 保持
+现有目录和 storage key 完全兼容，并统一处理路径逃逸、SHA-256、同键冲突、幂等写入和原子
+发布。`S3ObjectStorage` 可接收 boto 风格的 S3 兼容客户端，使用 bucket/prefix、哈希 metadata
+和 `If-None-Match: *` 条件写入；读取校验使用对象实际内容，不盲目信任 metadata。
+
+当前默认安装没有增加云 SDK，也不会自动读取云凭据或联网。S3 adapter 已可在自定义装配或
+测试中注入客户端；正式运行时的可选 SDK、环境配置和迁移包从 S3 导出将在后续接入。
+
 ### 前端
 
 ```powershell
@@ -258,13 +266,13 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
 ETag 乐观并发冲突检测、Alembic 新旧数据库迁移、SQLite/PostgreSQL 持久化选择、
 PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计的 SQLite 领域数据导入。
-迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、本地 PDF/CSV 恢复、恢复后数量
-对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL 端到端用例通过显式环境变量启用。
+迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、通过对象存储恢复 PDF/CSV、恢复后
+数量对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL 端到端用例通过显式环境变量启用。
 
 ## 当前限制
 
-- 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和本地 PDF/CSV 存储；尚未提供 S3 等
-  对象存储适配器；真实 PostgreSQL 端到端迁移用例已提供，但 CI 尚未为它提供 PostgreSQL；
+- 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和统一对象存储；S3 兼容 adapter 已实现，
+  但默认运行装配尚未引入可选云 SDK 与凭据配置；真实 PostgreSQL 用例尚未接入 CI；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

@@ -1,7 +1,5 @@
-import hashlib
 import json
 import os
-import shutil
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
@@ -22,6 +20,7 @@ from app.migration_bundle import (
     MigrationBundleManifest,
     MigrationBundleVerifier,
 )
+from app.object_storage import ObjectConflictError, ObjectStorage
 
 
 @dataclass(frozen=True)
@@ -75,39 +74,49 @@ class BundleStorageRestorer:
         self,
         payload_root: Path,
         manifest: MigrationBundleManifest,
-        document_storage_path: Path,
-        dataset_storage_path: Path,
+        document_storage: ObjectStorage,
+        dataset_storage: ObjectStorage,
     ) -> None:
         self._payload_root = payload_root.resolve()
         self._manifest = manifest
-        self._roots = {
-            "documents": document_storage_path.expanduser().resolve(),
-            "datasets": dataset_storage_path.expanduser().resolve(),
+        self._stores = {
+            "documents": document_storage,
+            "datasets": dataset_storage,
         }
 
     def run(self, *, apply: bool = False) -> StorageRestoreReport:
         records = [
             record
             for record in self._manifest.files
-            if record.category in self._roots
+            if record.category in self._stores
         ]
-        planned: list[tuple[BundleFileRecord, Path, Path]] = []
+        planned: list[tuple[BundleFileRecord, Path, ObjectStorage, str]] = []
         identical = 0
         conflicts: list[str] = []
         for record in records:
             source = self._payload_root.joinpath(*PurePosixPath(record.path).parts)
-            target = self._target_for(record)
-            if not target.exists():
-                planned.append((record, source, target))
-            elif target.is_file() and _file_digest(target) == record.sha256:
+            store, key = self._target_for(record)
+            try:
+                existing = store.inspect(key)
+            except ObjectConflictError:
+                conflicts.append(record.path)
+                continue
+            if existing is None:
+                planned.append((record, source, store, key))
+            elif existing.sha256 == record.sha256 and existing.size == record.size:
                 identical += 1
             else:
                 conflicts.append(record.path)
 
         restored = 0
         if apply and not conflicts:
-            for record, source, target in planned:
-                self._copy_without_overwrite(source, target, record.sha256)
+            for record, source, store, key in planned:
+                store.write(
+                    key,
+                    source.read_bytes(),
+                    content_type=_content_type(record.category),
+                    expected_sha256=record.sha256,
+                )
                 restored += 1
 
         status = "conflicts" if conflicts else "restored" if apply else "planned"
@@ -121,46 +130,10 @@ class BundleStorageRestorer:
             conflict_paths=conflicts,
         )
 
-    def _target_for(self, record: BundleFileRecord) -> Path:
+    def _target_for(self, record: BundleFileRecord) -> tuple[ObjectStorage, str]:
         parts = PurePosixPath(record.path).parts
-        root = self._roots[record.category]
-        target = root.joinpath(*parts[1:])
-        if not target.resolve(strict=False).is_relative_to(root):
-            raise MigrationBundleError(
-                f"Storage path escapes its destination: {record.path}"
-            )
-        return target
-
-    @staticmethod
-    def _copy_without_overwrite(source: Path, target: Path, digest: str) -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path: Path | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                prefix=".hfa-restore-",
-                dir=target.parent,
-                delete=False,
-            ) as temporary:
-                temporary_path = Path(temporary.name)
-                with source.open("rb") as input_file:
-                    shutil.copyfileobj(input_file, temporary)
-            try:
-                if os.name == "nt":
-                    os.rename(temporary_path, target)
-                    temporary_path = None
-                else:
-                    os.link(temporary_path, target)
-            except OSError:
-                if target.is_file() and _file_digest(target) == digest:
-                    return
-                if target.exists():
-                    raise MigrationBundleError(
-                        f"Storage target changed during restore: {target}"
-                    )
-                raise
-        finally:
-            if temporary_path is not None:
-                temporary_path.unlink(missing_ok=True)
+        key = PurePosixPath(*parts[1:]).as_posix()
+        return self._stores[record.category], key
 
 
 class MigrationBundleRestorer:
@@ -169,14 +142,14 @@ class MigrationBundleRestorer:
         bundle_path: Path,
         target_engine: Engine,
         target_checkpointer: BaseCheckpointSaver,
-        document_storage_path: Path,
-        dataset_storage_path: Path,
+        document_storage: ObjectStorage,
+        dataset_storage: ObjectStorage,
     ) -> None:
         self._bundle_path = bundle_path.expanduser().resolve()
         self._target_engine = target_engine
         self._target_checkpointer = target_checkpointer
-        self._document_storage_path = document_storage_path
-        self._dataset_storage_path = dataset_storage_path
+        self._document_storage = document_storage
+        self._dataset_storage = dataset_storage
 
     def run(self, *, apply: bool = False) -> MigrationBundleRestoreReport:
         with tempfile.TemporaryDirectory(prefix="hfa-bundle-restore-") as temporary:
@@ -206,8 +179,8 @@ class MigrationBundleRestorer:
             storage_restorer = BundleStorageRestorer(
                 payload_root,
                 manifest,
-                self._document_storage_path,
-                self._dataset_storage_path,
+                self._document_storage,
+                self._dataset_storage,
             )
 
             domain = domain_importer.run()
@@ -287,9 +260,5 @@ class MigrationBundleRestorer:
         )
 
 
-def _file_digest(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as source:
-        for chunk in iter(lambda: source.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+def _content_type(category: str) -> str:
+    return "application/pdf" if category == "documents" else "text/csv"

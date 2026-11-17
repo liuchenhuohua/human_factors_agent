@@ -10,6 +10,7 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
+from app.adapters.local_object_storage import LocalObjectStorage
 from app.checkpoint_data_import import CheckpointImportError
 from app.checkpoint_runtime import normalize_psycopg_connection_string
 from app.config import settings
@@ -59,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.bundle,
                 engine,
                 checkpointer,
-                settings.document_storage_path,
-                settings.dataset_storage_path,
+                LocalObjectStorage(settings.document_storage_path),
+                LocalObjectStorage(settings.dataset_storage_path),
             ).run(apply=args.apply)
     except (
         CheckpointImportError,

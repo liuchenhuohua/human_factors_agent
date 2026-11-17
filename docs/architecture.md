@@ -127,7 +127,7 @@ PostgreSQL 单事务插入                 零写入 + 键指纹报告
    v
 统一预检 ── DomainDataImporter ──────> PostgreSQL 领域表
    |      ├─ CheckpointDataImporter ─> PostgresSaver
-   |      └─ BundleStorageRestorer ──> 本地 PDF / CSV
+   |      └─ BundleStorageRestorer ──> ObjectStorage ─> 本地 / S3 兼容存储
    |
    ├─ 任一冲突：零业务数据写入 + 审计报告
    └─ 无冲突且 --apply：依次执行，可重复安全重跑
@@ -195,7 +195,13 @@ await_screening ── interrupt: 人工纳入或排除
 PdfTextExtractor ── PypdfTextExtractor
    |
    v
-DocumentStorage ── LocalDocumentStorage
+DocumentStorage ── ObjectDocumentStorage
+                         |
+                         v
+                   ObjectStorage
+                    |          |
+                    v          v
+             Local adapter   S3 adapter
    |
    v
 EvidenceExtractor ── RuleBasedEvidenceExtractor / OpenAIEvidenceExtractor
@@ -207,8 +213,9 @@ EvidenceItem（字段 + 页码原文）
 人工编辑与批准
 ```
 
-上传、解析、存储和结构化提取位于三个独立接口后。工作流只依赖这些接口，因此未来可以
-把本地目录替换为对象存储、把 `pypdf` 替换为带 OCR 的解析器，而不改变 HTTP 或领域层。
+上传、解析、存储和结构化提取位于三个独立接口后。`ObjectDocumentStorage` 把文献领域语义
+映射到通用不可变对象 seam；工作流无需知道对象来自本地目录还是 S3。未来把 `pypdf` 替换为
+带 OCR 的解析器同样不需要改变 HTTP 或领域层。
 
 `EvidenceItem` 保存研究问题、设计、参与者、样本量、任务场景、变量、量表、统计方法、
 结果、效应量和局限。`source_excerpts` 必须包含页码；模型适配器还会验证原文片段确实
@@ -305,7 +312,8 @@ ExperimentPlan
 DatasetWorkflow.upload
    |── 文件格式与大小校验
    |── CsvDatasetValidator：契约、逐行值、联合主键、质量摘要
-   |── LocalDatasetStorage：不可变原始 CSV
+   |── ObjectDatasetStorage：不可变原始 CSV
+   |          └── ObjectStorage：Local / S3 adapter
    └── SQLiteDatasetStore：DatasetVersion + DataQualityReport
            |
            v
@@ -324,6 +332,17 @@ DatasetWorkflow.upload
 有错误的数据集保持 `validation_failed`，不能批准进入分析；零错误版本仍需人工复核后
 才成为 `analysis_ready`。数据契约内容变化或失效时，相关数据集被标记为 `stale`，活动
 数据集引用同时清除，但不可变原始文件仍可下载用于审计。
+
+## 不可变对象存储
+
+`ObjectStorage` 是 PDF、CSV 与迁移恢复共享的深模块接口，只公开 `inspect/read/write/delete`。
+接口约定 key 必须是规范化的 POSIX 相对路径；write 必须校验可选的预期 SHA-256，同键同内容
+幂等返回，同键异内容明确冲突。调用方因此不再分别处理路径逃逸、临时文件、条件写入或哈希。
+
+`LocalObjectStorage` 延迟到真正写入时才创建目录，保证 dry-run 不产生空目录；发布使用同目录
+临时文件和不覆盖目标的原子操作。`S3ObjectStorage` 接受注入的 boto 风格客户端，用
+`IfNoneMatch="*"` 避免覆盖并写入 SHA-256 metadata。inspect 会读取实际对象重新计算摘要，
+因此损坏或外部替换不会被陈旧 metadata 掩盖。当前默认装配仍使用本地 adapter，未安装云 SDK。
 
 ## 统计执行与结果审批
 
@@ -472,6 +491,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将抽象文件存储 seam，为本地文件系统之外增加 S3 兼容对象存储 adapter；随后接入
-后台任务与迁移进度事件，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
+下一切片将为 S3 adapter 增加可选 SDK、凭据配置和运行时装配，并让迁移包创建器可以从对象
+存储流式导出；随后接入后台任务与迁移进度事件，并补充真实模型集成测试、组织模板、预注册
+与伦理材料导出。
 
