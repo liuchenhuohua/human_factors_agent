@@ -342,7 +342,16 @@ DatasetWorkflow.upload
 `LocalObjectStorage` 延迟到真正写入时才创建目录，保证 dry-run 不产生空目录；发布使用同目录
 临时文件和不覆盖目标的原子操作。`S3ObjectStorage` 接受注入的 boto 风格客户端，用
 `IfNoneMatch="*"` 避免覆盖并写入 SHA-256 metadata。inspect 会读取实际对象重新计算摘要，
-因此损坏或外部替换不会被陈旧 metadata 掩盖。当前默认装配仍使用本地 adapter，未安装云 SDK。
+因此损坏或外部替换不会被陈旧 metadata 掩盖。
+
+`ObjectStorageRuntime` 根据 `HFA_OBJECT_STORAGE_BACKEND` 统一装配 documents 与 datasets 两个
+namespace，并负责共享 S3 HTTP 客户端的生命周期。内置 `HttpS3Client` 使用现有 httpx 实现
+单块请求的 AWS Signature V4：规范化 URI、排序 headers、请求体 SHA-256、UTC credential scope
+和可选 session token 都参与签名。默认拒绝明文 HTTP；path/virtual addressing style 可配置，
+以同时覆盖 AWS S3 和 MinIO 类兼容 endpoint。凭据只从 `SecretStr` 取值，不进入审计报告。
+
+应用工作流和迁移恢复使用同一个 runtime。迁移包创建仍要求 local backend，因为当前 builder
+按目录生成一致快照；S3 模式会在读取任何对象前明确拒绝，防止误以为已得到完整备份。
 
 ## 统计执行与结果审批
 
@@ -491,7 +500,6 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将为 S3 adapter 增加可选 SDK、凭据配置和运行时装配，并让迁移包创建器可以从对象
-存储流式导出；随后接入后台任务与迁移进度事件，并补充真实模型集成测试、组织模板、预注册
-与伦理材料导出。
+下一切片将让迁移包创建器从 `ObjectStorage` 流式导出，不再只依赖本地目录；随后接入后台任务
+与迁移进度事件，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
 

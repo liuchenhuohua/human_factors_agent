@@ -10,7 +10,6 @@ from langgraph.checkpoint.postgres import PostgresSaver
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
-from app.adapters.local_object_storage import LocalObjectStorage
 from app.checkpoint_data_import import CheckpointImportError
 from app.checkpoint_runtime import normalize_psycopg_connection_string
 from app.config import settings
@@ -21,6 +20,10 @@ from app.database_migrations import (
 from app.domain_data_import import DomainImportError
 from app.migration_bundle import MigrationBundleError, MigrationBundleVerifier
 from app.migration_bundle_restore import MigrationBundleRestorer
+from app.storage_runtime import (
+    ObjectStorageConfigurationError,
+    build_object_storage_runtime,
+)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -43,6 +46,11 @@ def main(argv: list[str] | None = None) -> int:
     if make_url(database_url).get_backend_name() != "postgresql":
         parser.error("HFA_DATABASE_URL must contain a PostgreSQL URL")
 
+    try:
+        storage_runtime = build_object_storage_runtime(settings)
+    except ObjectStorageConfigurationError as error:
+        print(str(error), file=sys.stderr)
+        return 1
     engine = create_engine(database_url, pool_pre_ping=True)
     try:
         MigrationBundleVerifier().verify(args.bundle)
@@ -60,8 +68,8 @@ def main(argv: list[str] | None = None) -> int:
                 args.bundle,
                 engine,
                 checkpointer,
-                LocalObjectStorage(settings.document_storage_path),
-                LocalObjectStorage(settings.dataset_storage_path),
+                storage_runtime.documents,
+                storage_runtime.datasets,
             ).run(apply=args.apply)
     except (
         CheckpointImportError,
@@ -74,6 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Migration bundle restore failed: {error}", file=sys.stderr)
         return 1
     finally:
+        storage_runtime.close()
         engine.dispose()
 
     rendered = report.to_json()

@@ -25,6 +25,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if bool(args.output) == bool(args.verify):
         parser.error("provide exactly one of --output or --verify")
+    if args.output is not None and settings.object_storage_backend != "local":
+        parser.error(
+            "creating migration bundles from S3 is not supported yet; "
+            "use HFA_OBJECT_STORAGE_BACKEND=local"
+        )
 
     try:
         if args.verify is not None:

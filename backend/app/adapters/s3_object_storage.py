@@ -28,7 +28,10 @@ class S3ObjectStorage:
             raise ValueError("S3 bucket is required")
         self._client = client
         self._bucket = bucket.strip()
-        self._prefix = prefix.strip("/")
+        normalized_prefix = prefix.strip("/")
+        self._prefix = (
+            validate_object_key(normalized_prefix) if normalized_prefix else ""
+        )
 
     def inspect(self, key: str) -> StoredObject | None:
         normalized = validate_object_key(key)

@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Literal
 
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -22,9 +23,27 @@ class Settings(BaseSettings):
     max_pdf_pages: int = 250
     dataset_storage_path: Path = Path("data/datasets")
     max_csv_upload_mb: int = 20
+    object_storage_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str | None = None
+    s3_region: str = "us-east-1"
+    s3_bucket: str | None = None
+    s3_prefix: str = "human-factors"
+    s3_addressing_style: Literal["path", "virtual"] = "virtual"
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+    s3_session_token: SecretStr | None = None
+    s3_allow_insecure_http: bool = False
+    s3_timeout_seconds: float = 30.0
     session_hours: int = 168
 
-    @field_validator("llm_api_key", "database_url", mode="before")
+    @field_validator(
+        "llm_api_key",
+        "database_url",
+        "s3_access_key_id",
+        "s3_secret_access_key",
+        "s3_session_token",
+        mode="before",
+    )
     @classmethod
     def empty_secret_is_none(cls, value):
         if value is None:
@@ -32,6 +51,14 @@ class Settings(BaseSettings):
         if isinstance(value, SecretStr):
             return value if value.get_secret_value().strip() else None
         return value if str(value).strip() else None
+
+    @field_validator("s3_endpoint_url", "s3_bucket", mode="before")
+    @classmethod
+    def empty_text_is_none(cls, value):
+        if value is None:
+            return None
+        normalized = str(value).strip()
+        return normalized or None
 
     model_config = SettingsConfigDict(env_prefix="HFA_", env_file=".env")
 

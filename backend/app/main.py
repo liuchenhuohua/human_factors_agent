@@ -35,8 +35,8 @@ from app.adapters.evidence_extractor import (
     OpenAIEvidenceExtractor,
     RuleBasedEvidenceExtractor,
 )
-from app.adapters.local_document_storage import LocalDocumentStorage
-from app.adapters.local_dataset_storage import LocalDatasetStorage
+from app.adapters.local_document_storage import ObjectDocumentStorage
+from app.adapters.local_dataset_storage import ObjectDatasetStorage
 from app.adapters.problem_framer import RuleBasedProblemFramer
 from app.adapters.pypdf_parser import PypdfTextExtractor
 from app.adapters.power_calculator import StatsmodelsPowerCalculator
@@ -44,6 +44,7 @@ from app.config import Settings, settings
 from app.checkpoint_runtime import build_checkpoint_runtime
 from app.domain.ports import ProblemFramer
 from app.persistence import build_persistence
+from app.storage_runtime import build_object_storage_runtime
 from app.transport.evidence_http import create_evidence_router
 from app.transport.dataset_http import create_dataset_router
 from app.transport.analysis_http import create_analysis_router
@@ -98,8 +99,14 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     )
     identity_http = IdentityHttp(identity_workflow)
     try:
+        storage_runtime = build_object_storage_runtime(app_settings)
+    except Exception:
+        persistence.close()
+        raise
+    try:
         checkpoint_runtime = build_checkpoint_runtime(app_settings)
     except Exception:
+        storage_runtime.close()
         persistence.close()
         raise
     checkpointer = checkpoint_runtime.saver
@@ -135,7 +142,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         literature_search,
         store,
         evidence_store,
-        LocalDocumentStorage(app_settings.document_storage_path),
+        ObjectDocumentStorage(storage_runtime.documents),
         PypdfTextExtractor(app_settings.max_pdf_pages),
         evidence_extractor,
         evidence_appraiser,
@@ -163,7 +170,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     )
     dataset_workflow = DatasetWorkflow(
         CsvDatasetValidator(),
-        LocalDatasetStorage(app_settings.dataset_storage_path),
+        ObjectDatasetStorage(storage_runtime.datasets),
         dataset_store,
         preparation_workflow,
         max_upload_bytes=app_settings.max_csv_upload_mb * 1024 * 1024,
@@ -208,6 +215,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
             yield
         finally:
             checkpoint_runtime.close()
+            storage_runtime.close()
             persistence.close()
             if model_generator is not None:
                 model_generator.close()
@@ -215,7 +223,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.21.0",
+        version="0.22.0",
         lifespan=lifespan,
     )
     application.add_middleware(

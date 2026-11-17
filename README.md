@@ -224,7 +224,37 @@ PDF、CSV 和迁移恢复现在共用不可变 `ObjectStorage` 接口。默认�
 和 `If-None-Match: *` 条件写入；读取校验使用对象实际内容，不盲目信任 metadata。
 
 当前默认安装没有增加云 SDK，也不会自动读取云凭据或联网。S3 adapter 已可在自定义装配或
-测试中注入客户端；正式运行时的可选 SDK、环境配置和迁移包从 S3 导出将在后续接入。
+测试中注入客户端。应用也内置了只覆盖所需四种对象操作的 SigV4 HTTP 客户端，因此无需安装
+boto3 即可在运行时切换到 AWS S3 或兼容存储。
+
+AWS S3 示例配置：
+
+```dotenv
+HFA_OBJECT_STORAGE_BACKEND=s3
+HFA_S3_REGION=ap-southeast-1
+HFA_S3_BUCKET=your-private-bucket
+HFA_S3_PREFIX=human-factors
+HFA_S3_ADDRESSING_STYLE=virtual
+HFA_S3_ACCESS_KEY_ID=your-access-key
+HFA_S3_SECRET_ACCESS_KEY=your-secret-key
+HFA_S3_SESSION_TOKEN=
+```
+
+MinIO 等本地兼容服务通常使用 path style；只有在可信内网开发环境中才应开启明文 HTTP：
+
+```dotenv
+HFA_OBJECT_STORAGE_BACKEND=s3
+HFA_S3_ENDPOINT_URL=http://127.0.0.1:9000
+HFA_S3_REGION=us-east-1
+HFA_S3_BUCKET=human-factors
+HFA_S3_ADDRESSING_STYLE=path
+HFA_S3_ALLOW_INSECURE_HTTP=true
+```
+
+凭据字段使用 `SecretStr`，不会出现在普通配置表示中。HTTP 客户端签名请求体、host、所有
+`x-amz-*` headers 和条件写入 header，并拒绝带用户信息或非 HTTPS 的 endpoint（除非显式允许）。
+文献与数据集分别保存在 `<prefix>/documents` 和 `<prefix>/datasets`。迁移包可以恢复到 S3，
+但当前创建迁移包仍只支持本地存储；S3 模式下会明确拒绝创建，避免生成不完整快照。
 
 ### 前端
 
@@ -271,8 +301,8 @@ PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计�
 
 ## 当前限制
 
-- 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和统一对象存储；S3 兼容 adapter 已实现，
-  但默认运行装配尚未引入可选云 SDK 与凭据配置；真实 PostgreSQL 用例尚未接入 CI；
+- 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和统一对象存储；运行时可直接选择本地或
+  S3 兼容存储，但从 S3 流式创建完整迁移包尚未实现；真实 PostgreSQL 用例尚未接入 CI；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；
