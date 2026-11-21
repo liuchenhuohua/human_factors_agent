@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     s3_session_token: SecretStr | None = None
     s3_allow_insecure_http: bool = False
     s3_timeout_seconds: float = 30.0
+    background_job_workers: int = 2
+    migration_export_path: Path = Path("data/migrations")
     session_hours: int = 168
 
     @field_validator(

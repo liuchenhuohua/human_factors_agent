@@ -40,8 +40,9 @@ from app.adapters.local_dataset_storage import ObjectDatasetStorage
 from app.adapters.problem_framer import RuleBasedProblemFramer
 from app.adapters.pypdf_parser import PypdfTextExtractor
 from app.adapters.power_calculator import StatsmodelsPowerCalculator
-from app.config import Settings, settings
+from app.background_jobs import BackgroundJobManager
 from app.checkpoint_runtime import build_checkpoint_runtime
+from app.config import Settings, settings
 from app.domain.ports import ProblemFramer
 from app.persistence import build_persistence
 from app.storage_runtime import build_object_storage_runtime
@@ -54,6 +55,7 @@ from app.transport.preparation_http import create_preparation_router
 from app.transport.http import create_router
 from app.transport.workspace_http import create_workspace_router
 from app.transport.identity_http import IdentityHttp, create_identity_router
+from app.transport.job_http import create_job_router
 from app.transport.project_revision_http import (
     ProjectEtagMiddleware,
     ProjectRevisionHttp,
@@ -67,6 +69,7 @@ from app.workflows.preparation_workflow import PreparationWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
 from app.workflows.workspace_workflow import ProjectWorkspaceWorkflow
 from app.workflows.identity_workflow import IdentityWorkflow
+from app.workflows.migration_job_workflow import MigrationJobWorkflow
 from app.workflows.project_revision_workflow import ProjectRevisionWorkflow
 
 
@@ -106,6 +109,15 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     try:
         checkpoint_runtime = build_checkpoint_runtime(app_settings)
     except Exception:
+        storage_runtime.close()
+        persistence.close()
+        raise
+    try:
+        job_manager = BackgroundJobManager(
+            max_workers=app_settings.background_job_workers,
+        )
+    except Exception:
+        checkpoint_runtime.close()
         storage_runtime.close()
         persistence.close()
         raise
@@ -208,12 +220,23 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         revision_workflow,
         persistence.project_write_lock,
     )
+    migration_job_workflow = MigrationJobWorkflow(
+        job_manager,
+        domain_database_path=(
+            None if app_settings.database_url is not None else app_settings.database_path
+        ),
+        checkpoint_database_path=app_settings.checkpoint_database_path,
+        document_storage=storage_runtime.documents,
+        dataset_storage=storage_runtime.datasets,
+        export_root=app_settings.migration_export_path,
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         try:
             yield
         finally:
+            job_manager.close()
             checkpoint_runtime.close()
             storage_runtime.close()
             persistence.close()
@@ -223,7 +246,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.23.0",
+        version="0.24.0",
         lifespan=lifespan,
     )
     application.add_middleware(
@@ -244,6 +267,10 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
     ]
     application.include_router(
         create_identity_router(identity_workflow, identity_http, workflow),
+        prefix="/api",
+    )
+    application.include_router(
+        create_job_router(migration_job_workflow, identity_http),
         prefix="/api",
     )
     application.include_router(

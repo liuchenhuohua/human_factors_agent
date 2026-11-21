@@ -15,4 +15,8 @@ coverage/
 .artifact-qa/
 data/uploads/
 data/datasets/
+data/migrations/
+backend/data/uploads/
+backend/data/datasets/
+backend/data/migrations/
 

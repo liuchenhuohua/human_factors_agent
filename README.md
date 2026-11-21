@@ -151,6 +151,21 @@ uv run python -m app.cli.create_migration_bundle `
 合并为独立 SQLite 文件，不依赖 `.wal/.shm`。迁移包包含账户记录、会话摘要、研究数据和上传
 文件，属于敏感资料，不应上传到公开仓库或不受控网盘。
 
+后端运行时，管理员也可以通过后台任务创建迁移包，不会阻塞普通请求：
+
+```text
+POST /api/jobs/migration-bundles   创建任务，返回 202 和任务 ID
+GET  /api/jobs                     列出当前账户可见的任务
+GET  /api/jobs/{job_id}            查询状态、百分比和完整进度事件
+GET  /api/jobs/{job_id}/result     成功后下载 ZIP
+```
+
+默认同时执行两个后台任务，迁移文件保存在 `backend/data/migrations`。可以通过
+`HFA_BACKGROUND_JOB_WORKERS` 和 `HFA_MIGRATION_EXPORT_PATH` 调整。只有管理员可以创建迁移任务；
+任务查询受所有者限制，管理员可协助查看。应用关闭时会先等待正在运行的任务完成，再关闭数据库
+和对象存储连接。当前创建器生成 SQLite 一致性快照；应用已切换到 PostgreSQL 时会明确拒绝创建，
+避免误把遗留的本地 SQLite 文件当作当前数据。
+
 ### 从完整迁移包恢复 PostgreSQL
 
 目标 PostgreSQL 已有领域表和 LangGraph 检查点表时，可以先执行只读演练：
@@ -298,13 +313,15 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 ETag 乐观并发冲突检测、Alembic 新旧数据库迁移、SQLite/PostgreSQL 持久化选择、
 PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计的 SQLite 领域数据导入。
 迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、从本地或 S3 对象存储创建迁移包、
-通过对象存储恢复 PDF/CSV、恢复后数量对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL
-端到端用例通过显式环境变量启用。
+后台任务状态与单调进度事件、管理员权限和 ZIP 下载、通过对象存储恢复 PDF/CSV、恢复后数量
+对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL 端到端用例通过显式环境变量启用。
 
 ## 当前限制
 
 - 完整迁移包已支持从本地或 S3 兼容存储创建，并恢复到 PostgreSQL、PostgresSaver 和统一对象
   存储；当前对象导出仍逐个完整读入内存，尚未实现分块流式处理；真实 PostgreSQL 用例尚未接入 CI；
+- 后台任务记录和进度事件当前保存在后端进程内存中，重启后不会恢复；已生成的迁移 ZIP 仍保留
+  在配置的导出目录，但需要后续持久化任务索引才能从界面重新发现；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

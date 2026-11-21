@@ -1,4 +1,5 @@
 import sqlite3
+import time
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -150,10 +151,12 @@ def test_complete_application_protects_research_routes(tmp_path: Path) -> None:
         checkpoint_database_path=tmp_path / "checkpoints.sqlite",
         document_storage_path=tmp_path / "documents",
         dataset_storage_path=tmp_path / "datasets",
+        migration_export_path=tmp_path / "migrations",
     )
     with TestClient(create_app(settings)) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/api/workspaces").status_code == 401
+        assert client.post("/api/jobs/migration-bundles").status_code == 401
         registered = client.post(
             "/api/auth/register",
             json={
@@ -164,3 +167,19 @@ def test_complete_application_protects_research_routes(tmp_path: Path) -> None:
         token = registered.json()["access_token"]
         assert client.get("/api/workspaces", headers=auth(token)).status_code == 200
         assert client.get("/api/projects", headers=auth(token)).status_code == 200
+        created_job = client.post(
+            "/api/jobs/migration-bundles",
+            headers=auth(token),
+        )
+        assert created_job.status_code == 202
+        job_id = created_job.json()["id"]
+        for _ in range(100):
+            job = client.get(f"/api/jobs/{job_id}", headers=auth(token)).json()
+            if job["status"] in {"succeeded", "failed"}:
+                break
+            time.sleep(0.01)
+        assert job["status"] == "succeeded"
+        assert client.get(
+            f"/api/jobs/{job_id}/result",
+            headers=auth(token),
+        ).status_code == 200

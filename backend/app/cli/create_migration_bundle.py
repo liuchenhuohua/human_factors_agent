@@ -30,6 +30,11 @@ def main(argv: list[str] | None = None) -> int:
 
     if bool(args.output) == bool(args.verify):
         parser.error("provide exactly one of --output or --verify")
+    if args.output is not None and settings.database_url is not None:
+        parser.error(
+            "creating migration bundles currently requires SQLite domain storage; "
+            "unset HFA_DATABASE_URL"
+        )
 
     storage_runtime = None
     try:

@@ -6,6 +6,7 @@ import sqlite3
 import stat
 import tempfile
 import zipfile
+from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -71,6 +72,7 @@ class MigrationBundleBuilder:
         output_path: Path,
         *,
         overwrite: bool = False,
+        progress: Callable[[int, str], None] | None = None,
     ) -> MigrationBundleManifest:
         output_path = output_path.expanduser().resolve()
         if output_path.exists() and not overwrite:
@@ -83,6 +85,8 @@ class MigrationBundleBuilder:
             )
 
         output_path.parent.mkdir(parents=True, exist_ok=True)
+        report = progress or (lambda _value, _message: None)
+        report(5, "Preparing migration snapshot")
         with tempfile.TemporaryDirectory(
             prefix="hfa-migration-",
             dir=output_path.parent,
@@ -90,14 +94,17 @@ class MigrationBundleBuilder:
             staging = Path(temporary_directory) / "payload"
             staging.mkdir()
             database_records = self._snapshot_databases(staging)
+            report(35, "Database snapshots created")
             self._copy_storage(
                 self._document_storage,
                 staging / "documents",
             )
+            report(55, "Documents exported")
             self._copy_storage(
                 self._dataset_storage,
                 staging / "datasets",
             )
+            report(75, "Datasets exported")
             file_records = _inventory_payload(staging)
             manifest = MigrationBundleManifest(
                 created_at=datetime.now(timezone.utc),
@@ -109,8 +116,10 @@ class MigrationBundleBuilder:
                 manifest.model_dump_json(indent=2) + "\n",
                 encoding="utf-8",
             )
+            report(85, "Manifest created")
             temporary_archive = Path(temporary_directory) / "bundle.zip"
             _write_archive(staging, temporary_archive)
+            report(95, "Archive created")
             if output_path.exists() and not overwrite:
                 raise MigrationBundleError(
                     f"Migration bundle already exists: {output_path}"

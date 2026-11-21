@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 from app.adapters.local_object_storage import LocalObjectStorage
+from app.cli import create_migration_bundle
 from app.config import Settings
 from app.storage_runtime import (
     ObjectStorageConfigurationError,
@@ -142,3 +143,24 @@ def test_native_s3_runtime_is_lazy_and_masks_credentials() -> None:
     assert "access-value" not in repr(settings)
     assert "secret-value" not in repr(settings)
     runtime.close()
+
+
+def test_bundle_creation_rejects_postgres_mode(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        create_migration_bundle,
+        "settings",
+        Settings(
+            database_url="postgresql://user:password@localhost/research",
+            _env_file=None,
+        ),
+    )
+    output = tmp_path / "migration.zip"
+
+    with pytest.raises(SystemExit) as captured:
+        create_migration_bundle.main(["--output", str(output)])
+
+    assert captured.value.code == 2
+    assert not output.exists()
