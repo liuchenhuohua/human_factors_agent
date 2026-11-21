@@ -253,8 +253,9 @@ HFA_S3_ALLOW_INSECURE_HTTP=true
 
 凭据字段使用 `SecretStr`，不会出现在普通配置表示中。HTTP 客户端签名请求体、host、所有
 `x-amz-*` headers 和条件写入 header，并拒绝带用户信息或非 HTTPS 的 endpoint（除非显式允许）。
-文献与数据集分别保存在 `<prefix>/documents` 和 `<prefix>/datasets`。迁移包可以恢复到 S3，
-但当前创建迁移包仍只支持本地存储；S3 模式下会明确拒绝创建，避免生成不完整快照。
+文献与数据集分别保存在 `<prefix>/documents` 和 `<prefix>/datasets`。迁移包的创建与恢复均可使用
+本地目录或 S3：创建时分页列出对象、重新读取实际内容并核对大小和 SHA-256；如果对象在导出期间
+发生变化，命令会失败而不是生成不一致快照。
 
 ### 前端
 
@@ -296,13 +297,14 @@ OpenAI 严格 JSON Schema、Crossref 元数据解析与去重、PDF 证据提取
 以及历史项目聚合恢复、导出门槛、DOCX/PDF/JSON 决策包、账户会话、跨账户项目隔离，
 ETag 乐观并发冲突检测、Alembic 新旧数据库迁移、SQLite/PostgreSQL 持久化选择、
 PostgresSaver 生命周期、PostgreSQL 跨进程项目写锁，以及可审计的 SQLite 领域数据导入。
-迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、通过对象存储恢复 PDF/CSV、恢复后
-数量对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL 端到端用例通过显式环境变量启用。
+迁移测试还覆盖迁移包校验、完整检查点父子关系与任务路径、从本地或 S3 对象存储创建迁移包、
+通过对象存储恢复 PDF/CSV、恢复后数量对账、冲突零写入和重复恢复幂等性；真实 PostgreSQL
+端到端用例通过显式环境变量启用。
 
 ## 当前限制
 
-- 完整迁移包已支持恢复到 PostgreSQL、PostgresSaver 和统一对象存储；运行时可直接选择本地或
-  S3 兼容存储，但从 S3 流式创建完整迁移包尚未实现；真实 PostgreSQL 用例尚未接入 CI；
+- 完整迁移包已支持从本地或 S3 兼容存储创建，并恢复到 PostgreSQL、PostgresSaver 和统一对象
+  存储；当前对象导出仍逐个完整读入内存，尚未实现分块流式处理；真实 PostgreSQL 用例尚未接入 CI；
 - 尚未实现密码找回、邮箱验证、MFA、登录限流和外部身份提供商；
 - 尚未实现项目共享、角色分级、冲突内容合并和实时协同编辑；
 - 当前 PDF 解析只支持包含可选择文字的全文，扫描件需要先进行 OCR；

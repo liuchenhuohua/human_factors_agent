@@ -180,8 +180,8 @@ def _build_source_bundle(tmp_path: Path) -> tuple[Path, str]:
     MigrationBundleBuilder(
         domain_path,
         checkpoint_path,
-        source_documents,
-        source_datasets,
+        LocalObjectStorage(source_documents),
+        LocalObjectStorage(source_datasets),
     ).build(bundle)
     return bundle, project_id
 

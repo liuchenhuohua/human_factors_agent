@@ -8,6 +8,7 @@ from app.object_storage import (
     StoredObject,
     content_digest,
     validate_object_key,
+    validate_object_prefix,
 )
 
 
@@ -30,6 +31,34 @@ class LocalObjectStorage:
             size=len(content),
             sha256=content_digest(content),
         )
+
+    def list(self, prefix: str = "") -> list[StoredObject]:
+        normalized_prefix = validate_object_prefix(prefix)
+        if not self._root.exists():
+            return []
+        if not self._root.is_dir():
+            raise ObjectStorageError("Object storage root is not a directory")
+        objects: list[StoredObject] = []
+        for path in sorted(self._root.rglob("*")):
+            if path.is_symlink():
+                raise ObjectStorageError(f"Symbolic links are not allowed: {path}")
+            if not path.is_file() or path.name.startswith(".hfa-object-"):
+                continue
+            key = path.relative_to(self._root).as_posix()
+            validate_object_key(key)
+            if normalized_prefix and not (
+                key == normalized_prefix or key.startswith(normalized_prefix + "/")
+            ):
+                continue
+            content = path.read_bytes()
+            objects.append(
+                StoredObject(
+                    key=key,
+                    size=len(content),
+                    sha256=content_digest(content),
+                )
+            )
+        return objects
 
     def read(self, key: str) -> bytes:
         normalized = validate_object_key(key)

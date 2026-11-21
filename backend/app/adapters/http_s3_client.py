@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
+from xml.etree import ElementTree
 
 import httpx
 
@@ -75,6 +76,47 @@ class HttpS3Client:
         response = self._request("GET", Bucket, Key)
         return {"Body": BytesIO(response.content)}
 
+    def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]:
+        query = {
+            "list-type": "2",
+            "prefix": str(kwargs.get("Prefix", "")),
+        }
+        if token := kwargs.get("ContinuationToken"):
+            query["continuation-token"] = str(token)
+        response = self._request(
+            "GET",
+            str(kwargs["Bucket"]),
+            "",
+            query=query,
+        )
+        try:
+            root = ElementTree.fromstring(response.content)
+        except ElementTree.ParseError as error:
+            raise HttpS3Error(502, "S3 list response is not valid XML") from error
+        contents = []
+        for element in root.iter():
+            if _xml_name(element.tag) != "Contents":
+                continue
+            key = next(
+                (
+                    child.text or ""
+                    for child in element
+                    if _xml_name(child.tag) == "Key"
+                ),
+                "",
+            )
+            contents.append({"Key": key})
+        values = {
+            _xml_name(element.tag): element.text or ""
+            for element in root
+            if _xml_name(element.tag) in {"IsTruncated", "NextContinuationToken"}
+        }
+        return {
+            "Contents": contents,
+            "IsTruncated": values.get("IsTruncated", "false").lower() == "true",
+            "NextContinuationToken": values.get("NextContinuationToken") or None,
+        }
+
     def put_object(self, **kwargs: Any) -> Mapping[str, Any]:
         body = bytes(kwargs["Body"])
         headers = {
@@ -108,8 +150,12 @@ class HttpS3Client:
         *,
         body: bytes = b"",
         headers: Mapping[str, str] | None = None,
+        query: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         url = self._object_url(bucket, key)
+        query_string = _canonical_query(query or {})
+        if query_string:
+            url = f"{url}?{query_string}"
         signed_headers = self._signed_headers(
             method,
             url,
@@ -228,3 +274,15 @@ def _signing_key(secret: str, date_stamp: str, region: str) -> bytes:
     ).digest()
     service_key = hmac.new(region_key, b"s3", hashlib.sha256).digest()
     return hmac.new(service_key, b"aws4_request", hashlib.sha256).digest()
+
+
+def _canonical_query(values: Mapping[str, str]) -> str:
+    encoded = [
+        (quote(str(name), safe="-_.~"), quote(str(value), safe="-_.~"))
+        for name, value in values.items()
+    ]
+    return "&".join(f"{name}={value}" for name, value in sorted(encoded))
+
+
+def _xml_name(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1]

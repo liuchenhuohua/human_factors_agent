@@ -40,6 +40,24 @@ class FakeS3Client:
             raise FakeS3Error("NoSuchKey") from error
         return {"Body": BytesIO(stored["content"])}
 
+    def list_objects_v2(self, **kwargs):
+        prefix = str(kwargs.get("Prefix", ""))
+        start = int(kwargs.get("ContinuationToken", "0"))
+        keys = sorted(
+            key
+            for bucket, key in self.objects
+            if bucket == kwargs["Bucket"] and key.startswith(prefix)
+        )
+        page = keys[start : start + 1]
+        next_start = start + len(page)
+        return {
+            "Contents": [{"Key": key} for key in page],
+            "IsTruncated": next_start < len(keys),
+            "NextContinuationToken": (
+                str(next_start) if next_start < len(keys) else None
+            ),
+        }
+
     def put_object(self, **kwargs):
         identity = (kwargs["Bucket"], kwargs["Key"])
         if kwargs.get("IfNoneMatch") == "*" and identity in self.objects:
@@ -72,6 +90,12 @@ def test_local_object_storage_is_immutable_and_idempotent(tmp_path: Path) -> Non
     assert first == repeated
     assert storage.inspect("project/data.csv") == first
     assert storage.read("project/data.csv") == content
+    storage.write("other/data.csv", b"other")
+    assert storage.list("project") == [first]
+    assert [item.key for item in storage.list()] == [
+        "other/data.csv",
+        "project/data.csv",
+    ]
     with pytest.raises(ObjectConflictError):
         storage.write("project/data.csv", b"different")
     with pytest.raises(ObjectStorageError, match="expected SHA-256"):
@@ -94,6 +118,15 @@ def test_s3_object_storage_uses_prefix_hash_metadata_and_conditional_write() -> 
         content_type="application/pdf",
     )
     repeated = storage.write("project/paper.pdf", content)
+    storage.write("project/appendix.pdf", b"appendix")
+    client.objects[(
+        "research",
+        "human-factors/uploads/project/",
+    )] = {
+        "content": b"",
+        "metadata": {},
+        "content_type": "application/octet-stream",
+    }
 
     remote = client.objects[(
         "research",
@@ -103,6 +136,10 @@ def test_s3_object_storage_uses_prefix_hash_metadata_and_conditional_write() -> 
     assert remote["metadata"] == {"sha256": content_digest(content)}
     assert remote["content_type"] == "application/pdf"
     assert storage.read("project/paper.pdf") == content
+    assert [item.key for item in storage.list("project")] == [
+        "project/appendix.pdf",
+        "project/paper.pdf",
+    ]
     with pytest.raises(ObjectConflictError):
         storage.write("project/paper.pdf", b"different")
 

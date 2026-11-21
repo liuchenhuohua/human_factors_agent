@@ -119,3 +119,44 @@ def test_http_s3_client_rejects_plain_http_and_maps_http_errors() -> None:
         client.put_object(Bucket="bucket", Key="key", Body=b"value")
     assert captured.value.response == {"Error": {"Code": "412"}}
     http_client.close()
+
+
+def test_http_s3_client_lists_objects_with_canonical_pagination_query() -> None:
+    observed: list[httpx.Request] = []
+    xml = b"""<?xml version="1.0" encoding="UTF-8"?>
+    <ListBucketResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+      <IsTruncated>true</IsTruncated>
+      <Contents><Key>team a/paper.pdf</Key><Size>10</Size></Contents>
+      <NextContinuationToken>next+token</NextContinuationToken>
+    </ListBucketResult>"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        observed.append(request)
+        return httpx.Response(200, content=xml)
+
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    client = HttpS3Client(
+        endpoint_url="https://objects.example.test",
+        region="region-1",
+        access_key_id="access",
+        secret_access_key="secret",
+        client=http_client,
+        now=lambda: datetime(2026, 11, 17, tzinfo=timezone.utc),
+    )
+
+    result = client.list_objects_v2(
+        Bucket="research",
+        Prefix="team a/",
+        ContinuationToken="before+token",
+    )
+
+    assert str(observed[0].url) == (
+        "https://objects.example.test/research/?"
+        "continuation-token=before%2Btoken&list-type=2&prefix=team%20a%2F"
+    )
+    assert result == {
+        "Contents": [{"Key": "team a/paper.pdf"}],
+        "IsTruncated": True,
+        "NextContinuationToken": "next+token",
+    }
+    http_client.close()

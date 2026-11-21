@@ -28,6 +28,8 @@ class ObjectStorage(Protocol):
 
     def inspect(self, key: str) -> StoredObject | None: ...
 
+    def list(self, prefix: str = "") -> list[StoredObject]: ...
+
     def read(self, key: str) -> bytes: ...
 
     def write(
@@ -57,6 +59,12 @@ def validate_object_key(key: str) -> str:
     if normalized != key:
         raise InvalidObjectKeyError(f"Object key is not normalized: {key!r}")
     return normalized
+
+
+def validate_object_prefix(prefix: str) -> str:
+    if not prefix:
+        return ""
+    return validate_object_key(prefix)
 
 
 def content_digest(content: bytes) -> str:

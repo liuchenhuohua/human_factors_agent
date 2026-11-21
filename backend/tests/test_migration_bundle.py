@@ -1,15 +1,72 @@
 import sqlite3
 import zipfile
 from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 
 import pytest
 
+from app.adapters.local_object_storage import LocalObjectStorage
+from app.adapters.s3_object_storage import S3ObjectStorage
 from app.migration_bundle import (
     MigrationBundleBuilder,
     MigrationBundleError,
     MigrationBundleVerifier,
 )
+
+
+class FakeS3Error(Exception):
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.response = {"Error": {"Code": code}}
+
+
+class FakeS3Client:
+    def __init__(self) -> None:
+        self.objects: dict[tuple[str, str], dict] = {}
+
+    def head_object(self, *, Bucket: str, Key: str):
+        try:
+            stored = self.objects[(Bucket, Key)]
+        except KeyError as error:
+            raise FakeS3Error("NoSuchKey") from error
+        return {
+            "ContentLength": len(stored["content"]),
+            "Metadata": stored["metadata"],
+        }
+
+    def get_object(self, *, Bucket: str, Key: str):
+        try:
+            stored = self.objects[(Bucket, Key)]
+        except KeyError as error:
+            raise FakeS3Error("NoSuchKey") from error
+        return {"Body": BytesIO(stored["content"])}
+
+    def list_objects_v2(self, **kwargs):
+        prefix = str(kwargs.get("Prefix", ""))
+        keys = sorted(
+            key
+            for bucket, key in self.objects
+            if bucket == kwargs["Bucket"] and key.startswith(prefix)
+        )
+        return {
+            "Contents": [{"Key": key} for key in keys],
+            "IsTruncated": False,
+        }
+
+    def put_object(self, **kwargs):
+        identity = (kwargs["Bucket"], kwargs["Key"])
+        if kwargs.get("IfNoneMatch") == "*" and identity in self.objects:
+            raise FakeS3Error("PreconditionFailed")
+        self.objects[identity] = {
+            "content": bytes(kwargs["Body"]),
+            "metadata": dict(kwargs["Metadata"]),
+        }
+        return {}
+
+    def delete_object(self, *, Bucket: str, Key: str):
+        self.objects.pop((Bucket, Key), None)
+        return {}
 
 
 def create_domain_database(path: Path) -> sqlite3.Connection:
@@ -68,8 +125,8 @@ def build_fixture_bundle(tmp_path: Path) -> tuple[Path, object]:
         manifest = MigrationBundleBuilder(
             domain_path,
             checkpoint_path,
-            documents,
-            datasets,
+            LocalObjectStorage(documents),
+            LocalObjectStorage(datasets),
         ).build(bundle_path)
     finally:
         open_domain_connection.close()
@@ -100,6 +157,34 @@ def test_bundle_uses_consistent_sqlite_backup_and_verifies_payload(
     }
 
 
+def test_bundle_exports_documents_and_datasets_from_s3_storage(
+    tmp_path: Path,
+) -> None:
+    domain_path = tmp_path / "domain.db"
+    connection = create_domain_database(domain_path)
+    connection.close()
+    client = FakeS3Client()
+    documents = S3ObjectStorage(client, "research", prefix="team/documents")
+    datasets = S3ObjectStorage(client, "research", prefix="team/datasets")
+    documents.write("project/paper.pdf", b"%PDF-1.7\nremote")
+    datasets.write("project/study.csv", b"participant,outcome\n1,4\n")
+
+    bundle_path = tmp_path / "s3-migration.zip"
+    manifest = MigrationBundleBuilder(
+        domain_path,
+        tmp_path / "missing-checkpoints.db",
+        documents,
+        datasets,
+    ).build(bundle_path)
+
+    assert {record.path for record in manifest.files} == {
+        "databases/domain.sqlite",
+        "documents/project/paper.pdf",
+        "datasets/project/study.csv",
+    }
+    assert MigrationBundleVerifier().verify(bundle_path).valid is True
+
+
 def test_builder_refuses_to_replace_existing_bundle(tmp_path: Path) -> None:
     bundle_path, _ = build_fixture_bundle(tmp_path)
     domain_path = tmp_path / "another.db"
@@ -110,8 +195,8 @@ def test_builder_refuses_to_replace_existing_bundle(tmp_path: Path) -> None:
         MigrationBundleBuilder(
             domain_path,
             tmp_path / "missing-checkpoints.db",
-            tmp_path / "missing-documents",
-            tmp_path / "missing-datasets",
+            LocalObjectStorage(tmp_path / "missing-documents"),
+            LocalObjectStorage(tmp_path / "missing-datasets"),
         ).build(bundle_path)
 
 
@@ -149,8 +234,8 @@ def test_checkpoint_database_is_optional(tmp_path: Path) -> None:
     manifest = MigrationBundleBuilder(
         domain_path,
         tmp_path / "missing.db",
-        tmp_path / "missing-documents",
-        tmp_path / "missing-datasets",
+        LocalObjectStorage(tmp_path / "missing-documents"),
+        LocalObjectStorage(tmp_path / "missing-datasets"),
     ).build(bundle_path)
 
     assert [database.role for database in manifest.databases] == ["domain"]

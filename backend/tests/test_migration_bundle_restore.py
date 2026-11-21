@@ -135,8 +135,8 @@ def test_full_bundle_restore_is_dry_run_safe_and_idempotent(tmp_path: Path) -> N
     MigrationBundleBuilder(
         source_domain,
         source_checkpoints,
-        source_documents,
-        source_datasets,
+        LocalObjectStorage(source_documents),
+        LocalObjectStorage(source_datasets),
     ).build(bundle)
 
     target_engine = _sqlite_engine(tmp_path / "target-domain.sqlite")
@@ -206,8 +206,8 @@ def test_storage_conflict_blocks_domain_and_checkpoint_restore(tmp_path: Path) -
     MigrationBundleBuilder(
         source_domain,
         source_checkpoints,
-        source_documents,
-        tmp_path / "no-datasets",
+        LocalObjectStorage(source_documents),
+        LocalObjectStorage(tmp_path / "no-datasets"),
     ).build(bundle)
 
     target_engine = _sqlite_engine(tmp_path / "target-domain.sqlite")

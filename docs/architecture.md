@@ -335,7 +335,7 @@ DatasetWorkflow.upload
 
 ## 不可变对象存储
 
-`ObjectStorage` 是 PDF、CSV 与迁移恢复共享的深模块接口，只公开 `inspect/read/write/delete`。
+`ObjectStorage` 是 PDF、CSV 与迁移工具共享的深模块接口，只公开 `inspect/read/list/write/delete`。
 接口约定 key 必须是规范化的 POSIX 相对路径；write 必须校验可选的预期 SHA-256，同键同内容
 幂等返回，同键异内容明确冲突。调用方因此不再分别处理路径逃逸、临时文件、条件写入或哈希。
 
@@ -350,8 +350,9 @@ namespace，并负责共享 S3 HTTP 客户端的生命周期。内置 `HttpS3Cli
 和可选 session token 都参与签名。默认拒绝明文 HTTP；path/virtual addressing style 可配置，
 以同时覆盖 AWS S3 和 MinIO 类兼容 endpoint。凭据只从 `SecretStr` 取值，不进入审计报告。
 
-应用工作流和迁移恢复使用同一个 runtime。迁移包创建仍要求 local backend，因为当前 builder
-按目录生成一致快照；S3 模式会在读取任何对象前明确拒绝，防止误以为已得到完整备份。
+应用工作流、迁移包创建和迁移恢复使用同一个 runtime。创建器通过 `list/read` 枚举两个
+namespace，不再依赖本地目录：S3 adapter 处理分页，Local adapter 安全遍历文件。每个对象在列出后
+会重新读取并核对大小和 SHA-256；导出期间发生变化时整个创建操作失败，避免产出不一致备份。
 
 ## 统计执行与结果审批
 
@@ -500,6 +501,6 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将让迁移包创建器从 `ObjectStorage` 流式导出，不再只依赖本地目录；随后接入后台任务
-与迁移进度事件，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
+下一切片将把耗时迁移接入后台任务与进度事件，并将对象导出改为分块流式处理，避免大文件完整
+驻留内存；随后补充真实模型集成测试、组织模板、预注册与伦理材料导出。
 

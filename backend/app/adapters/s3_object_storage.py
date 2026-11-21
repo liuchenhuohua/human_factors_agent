@@ -7,6 +7,7 @@ from app.object_storage import (
     StoredObject,
     content_digest,
     validate_object_key,
+    validate_object_prefix,
 )
 
 
@@ -14,6 +15,8 @@ class S3Client(Protocol):
     def head_object(self, **kwargs: Any) -> Mapping[str, Any]: ...
 
     def get_object(self, **kwargs: Any) -> Mapping[str, Any]: ...
+
+    def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]: ...
 
     def put_object(self, **kwargs: Any) -> Mapping[str, Any]: ...
 
@@ -67,6 +70,68 @@ class S3ObjectStorage:
                     close()
         except Exception as error:
             raise ObjectStorageError(f"Could not read S3 object: {normalized}") from error
+
+    def list(self, prefix: str = "") -> list[StoredObject]:
+        normalized_prefix = validate_object_prefix(prefix)
+        namespace = f"{self._prefix}/" if self._prefix else ""
+        remote_prefix = namespace + normalized_prefix
+        token: str | None = None
+        seen_tokens: set[str] = set()
+        keys: list[str] = []
+        try:
+            while True:
+                request: dict[str, Any] = {
+                    "Bucket": self._bucket,
+                    "Prefix": remote_prefix,
+                }
+                if token is not None:
+                    request["ContinuationToken"] = token
+                response = self._client.list_objects_v2(**request)
+                for item in response.get("Contents") or []:
+                    remote_key = str(item["Key"])
+                    if remote_key.endswith("/"):
+                        continue
+                    if namespace and not remote_key.startswith(namespace):
+                        continue
+                    key = remote_key[len(namespace) :] if namespace else remote_key
+                    if not key:
+                        continue
+                    validate_object_key(key)
+                    if normalized_prefix and not (
+                        key == normalized_prefix
+                        or key.startswith(normalized_prefix + "/")
+                    ):
+                        continue
+                    keys.append(key)
+                if not response.get("IsTruncated"):
+                    break
+                token_value = response.get("NextContinuationToken")
+                if not token_value:
+                    raise ObjectStorageError(
+                        "S3 listing was truncated without a continuation token"
+                    )
+                token = str(token_value)
+                if token in seen_tokens:
+                    raise ObjectStorageError(
+                        "S3 listing repeated a continuation token"
+                    )
+                seen_tokens.add(token)
+        except ObjectStorageError:
+            raise
+        except Exception as error:
+            raise ObjectStorageError("Could not list S3 objects") from error
+
+        if len(keys) != len(set(keys)):
+            raise ObjectStorageError("S3 listing returned duplicate object keys")
+        objects: list[StoredObject] = []
+        for key in sorted(keys):
+            inspected = self.inspect(key)
+            if inspected is None:
+                raise ObjectStorageError(
+                    f"S3 object disappeared while listing: {key}"
+                )
+            objects.append(inspected)
+        return objects
 
     def write(
         self,

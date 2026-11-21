@@ -13,6 +13,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.object_storage import ObjectStorage, content_digest
+
 
 MANIFEST_PATH = "manifest.json"
 
@@ -54,15 +56,15 @@ class MigrationBundleBuilder:
         self,
         domain_database_path: Path,
         checkpoint_database_path: Path,
-        document_storage_path: Path,
-        dataset_storage_path: Path,
+        document_storage: ObjectStorage,
+        dataset_storage: ObjectStorage,
     ) -> None:
         self._domain_database_path = domain_database_path.expanduser().resolve()
         self._checkpoint_database_path = (
             checkpoint_database_path.expanduser().resolve()
         )
-        self._document_storage_path = document_storage_path.expanduser().resolve()
-        self._dataset_storage_path = dataset_storage_path.expanduser().resolve()
+        self._document_storage = document_storage
+        self._dataset_storage = dataset_storage
 
     def build(
         self,
@@ -88,12 +90,12 @@ class MigrationBundleBuilder:
             staging = Path(temporary_directory) / "payload"
             staging.mkdir()
             database_records = self._snapshot_databases(staging)
-            self._copy_storage_tree(
-                self._document_storage_path,
+            self._copy_storage(
+                self._document_storage,
                 staging / "documents",
             )
-            self._copy_storage_tree(
-                self._dataset_storage_path,
+            self._copy_storage(
+                self._dataset_storage,
                 staging / "datasets",
             )
             file_records = _inventory_payload(staging)
@@ -140,23 +142,29 @@ class MigrationBundleBuilder:
         return records
 
     @staticmethod
-    def _copy_storage_tree(source_root: Path, destination_root: Path) -> None:
-        if not source_root.exists():
+    def _copy_storage(storage: ObjectStorage, destination_root: Path) -> None:
+        objects = storage.list()
+        if not objects:
             return
-        if not source_root.is_dir():
-            raise MigrationBundleError(f"Storage root is not a directory: {source_root}")
+        keys = [item.key for item in objects]
+        if len(keys) != len(set(keys)):
+            raise MigrationBundleError("Object storage returned duplicate keys")
         destination_root.mkdir(parents=True, exist_ok=True)
-        for source_path in sorted(source_root.rglob("*")):
-            if source_path.is_symlink():
+        for item in sorted(objects, key=lambda current: current.key):
+            content = storage.read(item.key)
+            if len(content) != item.size or content_digest(content) != item.sha256:
                 raise MigrationBundleError(
-                    f"Symbolic links are not allowed in storage: {source_path}"
+                    f"Object changed while creating migration bundle: {item.key}"
                 )
-            if not source_path.is_file():
-                continue
-            relative_path = source_path.relative_to(source_root)
-            destination_path = destination_root / relative_path
+            destination_path = destination_root.joinpath(
+                *PurePosixPath(item.key).parts
+            )
+            if not destination_path.resolve().is_relative_to(destination_root):
+                raise MigrationBundleError(
+                    f"Object key escaped migration staging: {item.key}"
+                )
             destination_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source_path, destination_path)
+            destination_path.write_bytes(content)
 
 
 class MigrationBundleVerifier:

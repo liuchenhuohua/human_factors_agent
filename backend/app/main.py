@@ -223,7 +223,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.22.0",
+        version="0.23.0",
         lifespan=lifespan,
     )
     application.add_middleware(
