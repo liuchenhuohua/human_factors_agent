@@ -153,16 +153,17 @@ def test_complete_application_protects_research_routes(tmp_path: Path) -> None:
         dataset_storage_path=tmp_path / "datasets",
         migration_export_path=tmp_path / "migrations",
     )
+    credentials = {
+        "email": "full-app@example.com",
+        "password": "full application password",
+    }
     with TestClient(create_app(settings)) as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/api/workspaces").status_code == 401
         assert client.post("/api/jobs/migration-bundles").status_code == 401
         registered = client.post(
             "/api/auth/register",
-            json={
-                "email": "full-app@example.com",
-                "password": "full application password",
-            },
+            json=credentials,
         )
         token = registered.json()["access_token"]
         assert client.get("/api/workspaces", headers=auth(token)).status_code == 200
@@ -182,4 +183,19 @@ def test_complete_application_protects_research_routes(tmp_path: Path) -> None:
         assert client.get(
             f"/api/jobs/{job_id}/result",
             headers=auth(token),
+        ).status_code == 200
+
+    with TestClient(create_app(settings)) as restarted:
+        login = restarted.post("/api/auth/login", json=credentials)
+        restarted_token = login.json()["access_token"]
+        jobs = restarted.get(
+            "/api/jobs",
+            headers=auth(restarted_token),
+        ).json()
+        assert [(job["id"], job["status"]) for job in jobs] == [
+            (job_id, "succeeded")
+        ]
+        assert restarted.get(
+            f"/api/jobs/{job_id}/result",
+            headers=auth(restarted_token),
         ).status_code == 200

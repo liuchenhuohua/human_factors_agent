@@ -98,6 +98,28 @@ project_owners = sa.Table(
 )
 sa.Index("project_owners_user_id", project_owners.c.user_id)
 
+background_jobs = sa.Table(
+    "background_jobs",
+    metadata,
+    sa.Column("id", sa.Text(), primary_key=True),
+    sa.Column(
+        "owner_id",
+        sa.Text(),
+        sa.ForeignKey("user_accounts.id"),
+        nullable=False,
+    ),
+    sa.Column("status", sa.Text(), nullable=False),
+    sa.Column("created_at", sa.Text(), nullable=False),
+    sa.Column("updated_at", sa.Text(), nullable=False),
+    sa.Column("payload", sa.Text(), nullable=False),
+)
+sa.Index(
+    "background_jobs_owner_created",
+    background_jobs.c.owner_id,
+    background_jobs.c.created_at,
+)
+sa.Index("background_jobs_status", background_jobs.c.status)
+
 
 DOMAIN_TABLES = (
     user_accounts,

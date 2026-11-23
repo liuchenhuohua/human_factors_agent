@@ -46,6 +46,7 @@ const messageLabels: Record<string, string> = {
   "Archive created": "迁移压缩包已生成",
   Completed: "任务已完成",
   Failed: "任务执行失败",
+  Interrupted: "后端重启，任务已中断",
 };
 
 function localizedMessage(message: string) {

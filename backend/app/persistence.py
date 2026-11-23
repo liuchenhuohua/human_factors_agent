@@ -15,6 +15,10 @@ from app.adapters.postgres_stores import (
     PostgresProjectStore,
     PostgresRecommendationStore,
 )
+from app.adapters.background_job_stores import (
+    SQLiteBackgroundJobStore,
+    SqlAlchemyBackgroundJobStore,
+)
 from app.adapters.project_write_lock import (
     InProcessProjectWriteLock,
     PostgresProjectWriteLock,
@@ -37,6 +41,7 @@ from app.domain.dataset_ports import DatasetStore
 from app.domain.evidence_ports import EvidenceStore
 from app.domain.experiment_ports import ExperimentStore
 from app.domain.identity_ports import IdentityStore
+from app.domain.job_ports import BackgroundJobStore
 from app.domain.ports import ProjectStore
 from app.domain.preparation_ports import PreparationStore
 from app.domain.recommendation_ports import RecommendationStore
@@ -58,6 +63,7 @@ class PersistenceBundle:
     analysis_store: AnalysisStore
     recommendation_store: RecommendationStore
     identity_store: IdentityStore
+    background_job_store: BackgroundJobStore
     project_write_lock: ProjectWriteLock
     _engine: Engine | None = field(default=None, repr=False)
     _lock_engine: Engine | None = field(default=None, repr=False)
@@ -82,6 +88,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
             analysis_store=SQLiteAnalysisStore(database_path),
             recommendation_store=SQLiteRecommendationStore(database_path),
             identity_store=SQLiteIdentityStore(database_path),
+            background_job_store=SQLiteBackgroundJobStore(database_path),
             project_write_lock=InProcessProjectWriteLock(),
         )
 
@@ -105,6 +112,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
         analysis_store=PostgresAnalysisStore(engine),
         recommendation_store=PostgresRecommendationStore(engine),
         identity_store=PostgresIdentityStore(engine),
+        background_job_store=SqlAlchemyBackgroundJobStore(engine),
         project_write_lock=PostgresProjectWriteLock(lock_engine),
         _engine=engine,
         _lock_engine=lock_engine,

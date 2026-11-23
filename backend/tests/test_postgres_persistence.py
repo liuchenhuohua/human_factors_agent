@@ -11,6 +11,7 @@ from app.adapters.postgres_stores import (
     PostgresIdentityStore,
     PostgresProjectStore,
 )
+from app.adapters.background_job_stores import SqlAlchemyBackgroundJobStore
 from app.adapters.project_write_lock import (
     PostgresProjectWriteLock,
     project_advisory_lock_key,
@@ -22,6 +23,7 @@ from app.database_migrations import (
 )
 from app.database_schema import metadata
 from app.domain.project import Project, ProjectIntake, utc_now
+from app.domain.jobs import BackgroundJob, JobProgressEvent
 from app.persistence import (
     PersistenceConfigurationError,
     build_persistence,
@@ -97,6 +99,34 @@ def test_postgres_identity_adapter_preserves_account_and_owner_rules(
         store.assign_project(project_id, second.id)
 
 
+def test_sqlalchemy_background_job_adapter_round_trips_events(sql_engine) -> None:
+    identity = PostgresIdentityStore(sql_engine)
+    owner = identity.create_account("jobs@example.com", "digest")
+    store = SqlAlchemyBackgroundJobStore(sql_engine)
+    job = BackgroundJob(
+        kind="migration_bundle",
+        owner_id=owner.id,
+        status="running",
+        progress=35,
+        message="Database snapshots created",
+        started_at=utc_now(),
+        events=[
+            JobProgressEvent(
+                sequence=1,
+                progress=35,
+                message="Database snapshots created",
+            )
+        ],
+    )
+
+    store.save(job)
+    restored = store.get(job.id)
+
+    assert restored == job
+    assert store.list(owner.id) == [job]
+    assert store.list(uuid4()) == []
+
+
 def test_persistence_factory_defaults_to_sqlite(tmp_path: Path) -> None:
     bundle = build_persistence(
         Settings(
@@ -107,6 +137,10 @@ def test_persistence_factory_defaults_to_sqlite(tmp_path: Path) -> None:
     try:
         assert bundle.backend == "sqlite"
         assert bundle.project_store.__class__.__name__ == "SQLiteProjectStore"
+        assert (
+            bundle.background_job_store.__class__.__name__
+            == "SQLiteBackgroundJobStore"
+        )
     finally:
         bundle.close()
 
@@ -121,6 +155,10 @@ def test_persistence_factory_selects_postgres_without_exposing_password(
     try:
         assert bundle.backend == "postgresql"
         assert bundle.project_store.__class__.__name__ == "PostgresProjectStore"
+        assert (
+            bundle.background_job_store.__class__.__name__
+            == "SqlAlchemyBackgroundJobStore"
+        )
         assert bundle.project_write_lock.__class__.__name__ == "PostgresProjectWriteLock"
         assert "secret" not in repr(bundle)
     finally:

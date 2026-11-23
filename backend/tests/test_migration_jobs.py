@@ -73,7 +73,11 @@ def test_admin_creates_observes_and_downloads_migration_job(tmp_path: Path) -> N
     created = client.post("/api/jobs/migration-bundles")
 
     assert created.status_code == 202
-    job = created.json()
+    submitted = created.json()
+    assert submitted["status"] == "queued"
+    fetched = client.get(f"/api/jobs/{submitted['id']}")
+    assert fetched.status_code == 200
+    job = fetched.json()
     assert job["status"] == "succeeded"
     assert [event["progress"] for event in job["events"]] == [
         0,
@@ -86,9 +90,7 @@ def test_admin_creates_observes_and_downloads_migration_job(tmp_path: Path) -> N
         95,
         100,
     ]
-    fetched = client.get(f"/api/jobs/{job['id']}")
-    assert fetched.status_code == 200
-    assert fetched.json()["result"]["files"] == 3
+    assert job["result"]["files"] == 3
     listed = client.get("/api/jobs")
     assert listed.status_code == 200
     assert [item["id"] for item in listed.json()] == [job["id"]]
@@ -143,7 +145,9 @@ def test_failed_migration_job_exposes_error_but_has_no_download(tmp_path: Path) 
     created = client.post("/api/jobs/migration-bundles")
 
     assert created.status_code == 202
-    job = created.json()
+    submitted = created.json()
+    assert submitted["status"] == "queued"
+    job = client.get(f"/api/jobs/{submitted['id']}").json()
     assert job["status"] == "failed"
     assert "Domain database does not exist" in job["error"]
     assert client.get(f"/api/jobs/{job['id']}/result").status_code == 409

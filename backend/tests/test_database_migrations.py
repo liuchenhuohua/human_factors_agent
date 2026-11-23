@@ -20,6 +20,7 @@ EXPECTED_TABLES = {
     "user_accounts",
     "auth_sessions",
     "project_owners",
+    "background_jobs",
 }
 
 
@@ -38,7 +39,7 @@ def test_store_initialization_upgrades_a_fresh_database(tmp_path: Path) -> None:
 
     assert EXPECTED_TABLES <= table_names(database_path)
     manager = DatabaseMigrationManager(sqlite_database_url(database_path))
-    assert manager.current_revision() == "20261115_0001"
+    assert manager.current_revision() == "20261123_0002"
 
 
 def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> None:
@@ -67,4 +68,17 @@ def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> N
         ).fetchone()
     assert row == ("{}",)
     assert EXPECTED_TABLES <= table_names(database_path)
-    assert manager.current_revision() == "20261115_0001"
+    assert manager.current_revision() == "20261123_0002"
+
+
+def test_existing_initial_schema_upgrades_to_background_jobs(tmp_path: Path) -> None:
+    database_path = tmp_path / "existing.db"
+    manager = DatabaseMigrationManager(sqlite_database_url(database_path))
+    manager.upgrade("20261115_0001")
+
+    assert "background_jobs" not in table_names(database_path)
+
+    manager.upgrade()
+
+    assert "background_jobs" in table_names(database_path)
+    assert manager.current_revision() == "20261123_0002"
