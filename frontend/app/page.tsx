@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
+import { TaskCenter } from "./task-center";
 
 type ProjectStage =
   | "intake"
@@ -1360,6 +1361,10 @@ export default function Home() {
           <button onClick={logout}>退出</button>
         </div>
       </header>
+
+      {currentUser.is_admin && (
+        <TaskCenter apiBase={apiBase} accessToken={accessToken} />
+      )}
 
       <ProjectHistory
         projects={projectSummaries}
