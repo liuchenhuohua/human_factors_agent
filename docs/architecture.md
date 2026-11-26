@@ -126,35 +126,39 @@ PostgreSQL 单事务插入                 零写入 + 键指纹报告
 管理员 HTTP 请求
       |
       v
-MigrationJobWorkflow ──> BackgroundJobManager ──> 有界线程池
+MigrationJobWorkflow ──> BackgroundJobManager ──> 每进程有界线程池
       |                          |            |
-      |                          |            └─ BackgroundJobStore
-      |                          |                 ├─ SQLite adapter
-      |                          |                 └─ SQLAlchemy/PostgreSQL adapter
-      |                          └─ queued/running/succeeded/failed
-      |                             + 单调进度事件
+      |                          |            └─ 注册 kind 对应的可重试操作
+      |                          └─ BackgroundJobStore
+      |                               ├─ SQLite：BEGIN IMMEDIATE 原子领取
+      |                               └─ PostgreSQL：FOR UPDATE SKIP LOCKED
+      |                                  + 租约 / 心跳 / fencing token
       v
 MigrationBundleBuilder ──> SQLite + ObjectStorage ──> 私有 ZIP
 ```
 
-`BackgroundJobManager` 是耗时操作共享的深模块，外部接口只有提交、列出、查询和关闭。线程调度、
-状态迁移、时间戳、错误收敛、结果复制以及进度不可倒退的约束都留在模块内部。操作通过 `JobContext`
-报告 1–99 的进度；管理器统一产生排队、开始、完成或失败事件。调用方不会接触 Future 或线程锁。
+`BackgroundJobManager` 是耗时操作共享的深模块，调用方注册任务 kind 对应的可重试操作，然后只需
+提交、列出、查询和关闭。线程调度、原子领取、心跳、过期接管、状态迁移、时间戳、错误收敛、结果
+复制以及进度不可倒退的约束都留在模块内部。操作通过 `JobContext` 报告 1–99 的进度并读取当前
+`attempt`；管理器统一产生排队、开始、重试、完成或失败事件。调用方不会接触 Future、租约 SQL 或锁。
 
-`MigrationJobWorkflow` 是首个调用者。它只允许管理员创建任务，以任务 UUID 生成服务器控制的文件名，
-并复用 `MigrationBundleBuilder` 的阶段回调报告数据库快照、文献、数据集、manifest 和归档进度。
+`MigrationJobWorkflow` 是首个调用者。它在创建时注册 `migration_bundle` 操作，只允许管理员提交，
+以任务 UUID 与执行代次生成服务器控制的文件名，并复用 `MigrationBundleBuilder` 的阶段回调报告
+数据库快照、文献、数据集、manifest 和归档进度。
 HTTP 层返回 202，客户端用任务 ID 轮询状态，成功后从独立结果端点下载。应用关闭时先等待任务池，
 再关闭对象存储和数据库，避免后台工作使用已释放依赖。由于当前快照实现基于 SQLite Online
 Backup，PostgreSQL 模式会在提交任务前返回冲突响应，绝不读取可能残留的本地 SQLite 文件。
 
 `BackgroundJobStore` 是任务持久化 seam，SQLite 和 SQLAlchemy/PostgreSQL 两个适配器都把完整
-任务模型作为 JSON 保存，同时用独立列索引所有者、状态和创建时间。管理器在每次状态转换和进度
-事件后写入；启动时把遗留的 queued/running 任务保守地标记为 failed，并追加 Interrupted 事件。
-成功任务的索引与服务器控制的 ZIP 文件名都能跨重启恢复，因此原文件仍存在时下载入口继续有效。
+任务模型作为 JSON 保存，同时用独立列索引 kind、所有者、状态、创建时间、租约所有者、到期时间、
+心跳和递增令牌。SQLite 通过 `BEGIN IMMEDIATE` 串行化领取；PostgreSQL 通过
+`FOR UPDATE SKIP LOCKED` 让多个进程跳过已领取行。进度、完成和失败写入必须同时匹配 worker 与令牌；
+一旦过期任务被重新领取，旧执行器的所有后续写入都会失败，这个 fencing 规则避免迟到结果覆盖。
 
 任务记录属于机器运行元数据，没有加入 `DOMAIN_TABLES`：SQLite→PostgreSQL 导入和完整迁移恢复
-不会复制指向原机器文件的失效入口。当前执行器仍是单进程线程池，尚未实现分布式租约与心跳；
-多进程部署需要后续的专用队列适配器。
+不会复制指向原机器文件的失效入口。多个进程可共享同一领域数据库协调任务，但每台机器仍需共享
+迁移结果目录或配置会话黏性，才能从任意实例下载 ZIP。失去租约的旧代次使用独立文件名，不会破坏
+获胜结果；其孤立文件需要后续保留期清理模块回收。
 
 前端 `TaskCenter` 是后台任务的展示模块，只需要后端地址和当前访问令牌。它自行完成任务列表读取、
 活动任务快速轮询、空闲降频、状态与阶段中文化、错误收敛和受控 ZIP 下载；主工作区只负责在管理员
@@ -546,7 +550,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将增加后台任务租约、心跳与过期任务接管，为多进程部署打基础；随后增加服务器推送事件，
-让任务中心不再轮询。之后把 PDF/CSV HTTP 上传改为临时文件与流式验证，并补充真实模型集成测试、
-组织模板、预注册与伦理材料导出。
+下一切片将增加服务器推送事件，让任务中心不再轮询；随后加入过期任务结果文件清理策略。之后把
+PDF/CSV HTTP 上传改为临时文件与流式验证，并补充真实模型集成测试、组织模板、预注册与伦理材料
+导出。
 

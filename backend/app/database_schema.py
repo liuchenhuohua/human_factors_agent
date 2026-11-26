@@ -108,9 +108,14 @@ background_jobs = sa.Table(
         sa.ForeignKey("user_accounts.id"),
         nullable=False,
     ),
+    sa.Column("kind", sa.Text(), nullable=False, server_default=""),
     sa.Column("status", sa.Text(), nullable=False),
     sa.Column("created_at", sa.Text(), nullable=False),
     sa.Column("updated_at", sa.Text(), nullable=False),
+    sa.Column("lease_owner", sa.Text(), nullable=True),
+    sa.Column("lease_token", sa.Integer(), nullable=False, server_default="0"),
+    sa.Column("lease_expires_at", sa.Text(), nullable=True),
+    sa.Column("heartbeat_at", sa.Text(), nullable=True),
     sa.Column("payload", sa.Text(), nullable=False),
 )
 sa.Index(
@@ -119,6 +124,13 @@ sa.Index(
     background_jobs.c.created_at,
 )
 sa.Index("background_jobs_status", background_jobs.c.status)
+sa.Index(
+    "background_jobs_claimable",
+    background_jobs.c.kind,
+    background_jobs.c.status,
+    background_jobs.c.lease_expires_at,
+    background_jobs.c.created_at,
+)
 
 
 DOMAIN_TABLES = (

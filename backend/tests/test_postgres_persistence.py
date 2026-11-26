@@ -127,6 +127,49 @@ def test_sqlalchemy_background_job_adapter_round_trips_events(sql_engine) -> Non
     assert store.list(uuid4()) == []
 
 
+def test_sqlalchemy_background_job_adapter_fences_expired_leases(sql_engine) -> None:
+    identity = PostgresIdentityStore(sql_engine)
+    owner = identity.create_account("leases@example.com", "digest")
+    store = SqlAlchemyBackgroundJobStore(sql_engine)
+    job = BackgroundJob(kind="migration_bundle", owner_id=owner.id)
+    store.save(job)
+    now = utc_now()
+
+    first = store.claim(
+        "worker-1",
+        {job.kind},
+        now=now,
+        lease_expires_at=now + timedelta(seconds=30),
+    )
+    assert first is not None
+    assert store.claim(
+        "worker-2",
+        {job.kind},
+        now=now + timedelta(seconds=20),
+        lease_expires_at=now + timedelta(seconds=50),
+    ) is None
+
+    replacement = store.claim(
+        "worker-2",
+        {job.kind},
+        now=now + timedelta(seconds=31),
+        lease_expires_at=now + timedelta(seconds=61),
+    )
+
+    assert replacement is not None
+    assert replacement.token == 2
+    assert store.save_claimed(
+        first,
+        first.job.model_copy(update={"status": "failed"}),
+    ) is False
+    assert store.save_claimed(
+        replacement,
+        replacement.job.model_copy(
+            update={"status": "succeeded", "attempt": replacement.token}
+        ),
+    ) is True
+
+
 def test_persistence_factory_defaults_to_sqlite(tmp_path: Path) -> None:
     bundle = build_persistence(
         Settings(

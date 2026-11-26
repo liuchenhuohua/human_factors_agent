@@ -1,4 +1,5 @@
 from concurrent.futures import Executor, Future
+from datetime import timedelta
 from pathlib import Path
 from uuid import uuid4
 
@@ -112,7 +113,7 @@ def test_background_jobs_survive_manager_restart(tmp_path: Path) -> None:
     restarted.close()
 
 
-def test_restart_marks_incomplete_jobs_as_interrupted(tmp_path: Path) -> None:
+def test_expired_job_is_retried_by_registered_operation(tmp_path: Path) -> None:
     database_path = tmp_path / "interrupted.db"
     store, owner = create_persistent_store(database_path)
     incomplete = BackgroundJob(
@@ -132,15 +133,83 @@ def test_restart_marks_incomplete_jobs_as_interrupted(tmp_path: Path) -> None:
     )
     store.save(incomplete)
 
-    manager = BackgroundJobManager(executor=InlineExecutor(), store=store)
+    manager = BackgroundJobManager(
+        executor=InlineExecutor(),
+        store=store,
+        worker_id="replacement-worker",
+    )
+    manager.register(
+        "persistent-test",
+        lambda context: (
+            context.update(70, "Replacement progress") or {"recovered": True}
+        ),
+    )
 
     recovered = manager.get(incomplete.id)
-    assert recovered.status == "failed"
-    assert recovered.progress == 45
-    assert recovered.message == "Interrupted"
+    assert recovered.status == "succeeded"
+    assert recovered.progress == 100
+    assert recovered.attempt == 1
+    assert recovered.message == "Completed"
     assert recovered.finished_at is not None
-    assert recovered.error == (
-        "Application restarted before the background job completed"
-    )
-    assert recovered.events[-1].message == "Interrupted"
+    assert recovered.error is None
+    assert recovered.result == {"recovered": True}
+    assert [event.message for event in recovered.events[-3:]] == [
+        "Retrying",
+        "Replacement progress",
+        "Completed",
+    ]
     manager.close()
+
+
+def test_sqlite_lease_heartbeat_takeover_and_fencing(tmp_path: Path) -> None:
+    database_path = tmp_path / "leases.db"
+    first_store, owner = create_persistent_store(database_path)
+    second_store = SQLiteBackgroundJobStore(database_path)
+    queued = BackgroundJob(kind="leased-test", owner_id=owner.id)
+    first_store.save(queued)
+    now = utc_now()
+
+    first = first_store.claim(
+        "worker-1",
+        {"leased-test"},
+        now=now,
+        lease_expires_at=now + timedelta(seconds=30),
+    )
+
+    assert first is not None
+    assert first.token == 1
+    assert second_store.claim(
+        "worker-2",
+        {"leased-test"},
+        now=now + timedelta(seconds=10),
+        lease_expires_at=now + timedelta(seconds=40),
+    ) is None
+    assert first_store.heartbeat(
+        first,
+        now=now + timedelta(seconds=20),
+        lease_expires_at=now + timedelta(seconds=50),
+    )
+    assert second_store.claim(
+        "worker-2",
+        {"leased-test"},
+        now=now + timedelta(seconds=40),
+        lease_expires_at=now + timedelta(seconds=70),
+    ) is None
+
+    replacement = second_store.claim(
+        "worker-2",
+        {"leased-test"},
+        now=now + timedelta(seconds=51),
+        lease_expires_at=now + timedelta(seconds=81),
+    )
+
+    assert replacement is not None
+    assert replacement.token == 2
+    assert replacement.resumed is True
+    stale_job = first.job.model_copy(update={"status": "failed"})
+    assert first_store.save_claimed(first, stale_job) is False
+    completed = replacement.job.model_copy(
+        update={"status": "succeeded", "attempt": replacement.token}
+    )
+    assert second_store.save_claimed(replacement, completed) is True
+    assert second_store.get(queued.id).status == "succeeded"

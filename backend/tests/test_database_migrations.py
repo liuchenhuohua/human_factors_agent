@@ -32,6 +32,12 @@ def table_names(database_path: Path) -> set[str]:
     return {row[0] for row in rows}
 
 
+def column_names(database_path: Path, table: str) -> set[str]:
+    with sqlite3.connect(database_path) as connection:
+        rows = connection.execute(f"PRAGMA table_info({table})").fetchall()
+    return {row[1] for row in rows}
+
+
 def test_store_initialization_upgrades_a_fresh_database(tmp_path: Path) -> None:
     database_path = tmp_path / "fresh.db"
 
@@ -39,7 +45,7 @@ def test_store_initialization_upgrades_a_fresh_database(tmp_path: Path) -> None:
 
     assert EXPECTED_TABLES <= table_names(database_path)
     manager = DatabaseMigrationManager(sqlite_database_url(database_path))
-    assert manager.current_revision() == "20261123_0002"
+    assert manager.current_revision() == "20261126_0003"
 
 
 def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> None:
@@ -68,7 +74,7 @@ def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> N
         ).fetchone()
     assert row == ("{}",)
     assert EXPECTED_TABLES <= table_names(database_path)
-    assert manager.current_revision() == "20261123_0002"
+    assert manager.current_revision() == "20261126_0003"
 
 
 def test_existing_initial_schema_upgrades_to_background_jobs(tmp_path: Path) -> None:
@@ -81,4 +87,43 @@ def test_existing_initial_schema_upgrades_to_background_jobs(tmp_path: Path) -> 
     manager.upgrade()
 
     assert "background_jobs" in table_names(database_path)
-    assert manager.current_revision() == "20261123_0002"
+    assert {
+        "kind",
+        "lease_owner",
+        "lease_token",
+        "lease_expires_at",
+        "heartbeat_at",
+    } <= column_names(database_path, "background_jobs")
+    assert manager.current_revision() == "20261126_0003"
+
+
+def test_existing_background_jobs_receive_lease_columns(tmp_path: Path) -> None:
+    database_path = tmp_path / "existing-jobs.db"
+    manager = DatabaseMigrationManager(sqlite_database_url(database_path))
+    manager.upgrade("20261123_0002")
+    with sqlite3.connect(database_path) as connection:
+        connection.execute(
+            """
+            INSERT INTO background_jobs
+                (id, owner_id, status, created_at, updated_at, payload)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "job-1",
+                "owner-1",
+                "queued",
+                "2026-11-26T00:00:00+00:00",
+                "2026-11-26T00:00:00+00:00",
+                '{"id":"00000000-0000-0000-0000-000000000001",'
+                '"kind":"migration_bundle",'
+                '"owner_id":"00000000-0000-0000-0000-000000000002"}',
+            ),
+        )
+
+    manager.upgrade()
+
+    with sqlite3.connect(database_path) as connection:
+        kind = connection.execute(
+            "SELECT kind FROM background_jobs WHERE id = 'job-1'"
+        ).fetchone()[0]
+    assert kind == "migration_bundle"

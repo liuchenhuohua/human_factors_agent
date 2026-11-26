@@ -18,6 +18,7 @@ type BackgroundJob = {
   kind: string;
   owner_id: string;
   status: JobStatus;
+  attempt: number;
   progress: number;
   message: string;
   created_at: string;
@@ -38,6 +39,7 @@ const statusLabels: Record<JobStatus, string> = {
 const messageLabels: Record<string, string> = {
   Queued: "已进入任务队列",
   Started: "任务已开始",
+  Retrying: "原执行器失联，正在重新执行",
   "Preparing migration snapshot": "正在准备一致性快照",
   "Database snapshots created": "数据库快照已完成",
   "Documents exported": "文献附件已导出",
@@ -220,6 +222,7 @@ export function TaskCenter({
                     {statusLabels[job.status]}
                   </span>
                   <strong>完整迁移备份</strong>
+                  {job.attempt > 1 && <small>第 {job.attempt} 次执行</small>}
                 </div>
                 <time dateTime={job.created_at}>{formatTime(job.created_at)}</time>
               </div>

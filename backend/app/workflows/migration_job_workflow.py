@@ -37,6 +37,7 @@ class MigrationJobWorkflow:
         self._document_storage = document_storage
         self._dataset_storage = dataset_storage
         self._export_root = export_root.expanduser().resolve()
+        self._jobs.register("migration_bundle", self._create_bundle)
 
     def start(self, user: UserAccount) -> BackgroundJob:
         self._require_admin(user)
@@ -47,7 +48,6 @@ class MigrationJobWorkflow:
         return self._jobs.submit(
             "migration_bundle",
             user.id,
-            self._create_bundle,
         )
 
     def get(self, job_id: UUID, user: UserAccount) -> BackgroundJob:
@@ -63,7 +63,10 @@ class MigrationJobWorkflow:
         job = self.get(job_id, user)
         if job.status != "succeeded":
             raise JobResultNotReadyError("Background job has not completed successfully")
-        output_path = self._output_path(job_id)
+        filename = job.result.get("filename") if job.result is not None else None
+        if not isinstance(filename, str) or Path(filename).name != filename:
+            raise JobResultUnavailableError("Background job result is no longer available")
+        output_path = self._export_root / filename
         if not output_path.is_file():
             raise JobResultUnavailableError("Background job result is no longer available")
         return output_path
@@ -74,7 +77,7 @@ class MigrationJobWorkflow:
                 "Migration bundle creation currently requires SQLite domain storage"
             )
         self._export_root.mkdir(parents=True, exist_ok=True)
-        output_path = self._output_path(context.job_id)
+        output_path = self._output_path(context.job_id, context.attempt)
         try:
             manifest = MigrationBundleBuilder(
                 self._domain_database_path,
@@ -91,8 +94,10 @@ class MigrationJobWorkflow:
             "total_bytes": manifest.total_bytes,
         }
 
-    def _output_path(self, job_id: UUID) -> Path:
-        return self._export_root / f"human-factors-migration-{job_id}.zip"
+    def _output_path(self, job_id: UUID, attempt: int) -> Path:
+        return self._export_root / (
+            f"human-factors-migration-{job_id}-attempt-{attempt}.zip"
+        )
 
     @staticmethod
     def _require_admin(user: UserAccount) -> None:

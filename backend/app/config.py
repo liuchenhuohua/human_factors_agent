@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     s3_allow_insecure_http: bool = False
     s3_timeout_seconds: float = 30.0
     background_job_workers: int = 2
+    background_job_lease_seconds: float = 30.0
+    background_job_poll_seconds: float = 1.0
     migration_export_path: Path = Path("data/migrations")
     session_hours: int = 168
 

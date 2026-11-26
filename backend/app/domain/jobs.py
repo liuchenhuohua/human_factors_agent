@@ -23,6 +23,7 @@ class BackgroundJob(BaseModel):
     kind: str = Field(min_length=1, max_length=100)
     owner_id: UUID
     status: JobStatus = "queued"
+    attempt: int = Field(default=0, ge=0)
     progress: int = Field(default=0, ge=0, le=100)
     message: str = "Queued"
     created_at: datetime = Field(default_factory=utc_now)

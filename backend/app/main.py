@@ -116,6 +116,8 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         job_manager = BackgroundJobManager(
             max_workers=app_settings.background_job_workers,
             store=persistence.background_job_store,
+            lease_seconds=app_settings.background_job_lease_seconds,
+            poll_seconds=app_settings.background_job_poll_seconds,
         )
     except Exception:
         checkpoint_runtime.close()
@@ -247,7 +249,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.26.0",
+        version="0.27.0",
         lifespan=lifespan,
     )
     application.add_middleware(
