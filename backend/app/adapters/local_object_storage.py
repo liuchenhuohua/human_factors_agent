@@ -1,5 +1,7 @@
+import hashlib
 import os
 import tempfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from app.object_storage import (
@@ -7,6 +9,8 @@ from app.object_storage import (
     ObjectStorageError,
     StoredObject,
     content_digest,
+    validated_chunks,
+    validate_stream_metadata,
     validate_object_key,
     validate_object_prefix,
 )
@@ -25,11 +29,10 @@ class LocalObjectStorage:
             return None
         if not target.is_file():
             raise ObjectConflictError(f"Object key is not a file: {normalized}")
-        content = target.read_bytes()
         return StoredObject(
             key=normalized,
-            size=len(content),
-            sha256=content_digest(content),
+            size=target.stat().st_size,
+            sha256=self._file_digest(target),
         )
 
     def list(self, prefix: str = "") -> list[StoredObject]:
@@ -50,21 +53,32 @@ class LocalObjectStorage:
                 key == normalized_prefix or key.startswith(normalized_prefix + "/")
             ):
                 continue
-            content = path.read_bytes()
             objects.append(
                 StoredObject(
                     key=key,
-                    size=len(content),
-                    sha256=content_digest(content),
+                    size=path.stat().st_size,
+                    sha256=self._file_digest(path),
                 )
             )
         return objects
 
     def read(self, key: str) -> bytes:
+        return b"".join(self.iter_bytes(key))
+
+    def iter_bytes(
+        self,
+        key: str,
+        *,
+        chunk_size: int = 1024 * 1024,
+    ) -> Iterator[bytes]:
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
         normalized = validate_object_key(key)
         target = self._resolve(normalized)
         try:
-            return target.read_bytes()
+            with target.open("rb") as source:
+                while chunk := source.read(chunk_size):
+                    yield chunk
         except FileNotFoundError as error:
             raise ObjectStorageError(f"Object does not exist: {normalized}") from error
 
@@ -76,16 +90,34 @@ class LocalObjectStorage:
         content_type: str = "application/octet-stream",
         expected_sha256: str | None = None,
     ) -> StoredObject:
-        del content_type
-        normalized = validate_object_key(key)
         digest = content_digest(content)
         if expected_sha256 is not None and digest != expected_sha256:
             raise ObjectStorageError(
-                f"Object content does not match expected SHA-256: {normalized}"
+                f"Object content does not match expected SHA-256: {key}"
             )
+        return self.write_stream(
+            key,
+            (content,),
+            size=len(content),
+            sha256=digest,
+            content_type=content_type,
+        )
+
+    def write_stream(
+        self,
+        key: str,
+        chunks: Iterable[bytes],
+        *,
+        size: int,
+        sha256: str,
+        content_type: str = "application/octet-stream",
+    ) -> StoredObject:
+        del content_type
+        normalized = validate_object_key(key)
+        validate_stream_metadata(size=size, sha256=sha256)
         existing = self.inspect(normalized)
         if existing is not None:
-            if existing.sha256 == digest and existing.size == len(content):
+            if existing.sha256 == sha256 and existing.size == size:
                 return existing
             raise ObjectConflictError(f"Object already exists with other content: {normalized}")
 
@@ -99,7 +131,10 @@ class LocalObjectStorage:
                 delete=False,
             ) as temporary:
                 temporary_path = Path(temporary.name)
-                temporary.write(content)
+                for chunk in validated_chunks(chunks, size=size, sha256=sha256):
+                    temporary.write(chunk)
+                temporary.flush()
+                os.fsync(temporary.fileno())
             try:
                 if os.name == "nt":
                     os.rename(temporary_path, target)
@@ -108,7 +143,11 @@ class LocalObjectStorage:
                     os.link(temporary_path, target)
             except OSError:
                 raced = self.inspect(normalized)
-                if raced is not None and raced.sha256 == digest:
+                if (
+                    raced is not None
+                    and raced.sha256 == sha256
+                    and raced.size == size
+                ):
                     return raced
                 if raced is not None:
                     raise ObjectConflictError(
@@ -118,7 +157,7 @@ class LocalObjectStorage:
         finally:
             if temporary_path is not None:
                 temporary_path.unlink(missing_ok=True)
-        return StoredObject(key=normalized, size=len(content), sha256=digest)
+        return StoredObject(key=normalized, size=size, sha256=sha256)
 
     def delete(self, key: str) -> None:
         normalized = validate_object_key(key)
@@ -129,3 +168,11 @@ class LocalObjectStorage:
         if not target.is_relative_to(self._root):
             raise ObjectStorageError("Object target escaped the storage root")
         return target
+
+    @staticmethod
+    def _file_digest(path: Path) -> str:
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                digest.update(chunk)
+        return digest.hexdigest()

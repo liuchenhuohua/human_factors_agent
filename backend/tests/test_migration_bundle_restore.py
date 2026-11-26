@@ -12,6 +12,11 @@ from app.migration_bundle import MigrationBundleBuilder
 from app.migration_bundle_restore import MigrationBundleRestorer
 
 
+class StreamingWriteStorage(LocalObjectStorage):
+    def write(self, *args, **kwargs):
+        raise AssertionError("migration restore buffered an object")
+
+
 def _checkpoint(checkpoint_id: str, value: int) -> dict:
     return {
         "v": 4,
@@ -149,8 +154,8 @@ def test_full_bundle_restore_is_dry_run_safe_and_idempotent(tmp_path: Path) -> N
         bundle,
         target_engine,
         target_checkpointer,
-        LocalObjectStorage(target_documents),
-        LocalObjectStorage(target_datasets),
+        StreamingWriteStorage(target_documents),
+        StreamingWriteStorage(target_datasets),
     )
 
     planned = restorer.run()

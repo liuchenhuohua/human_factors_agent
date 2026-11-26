@@ -14,7 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.object_storage import ObjectStorage, content_digest
+from app.object_storage import ObjectStorage
 
 
 MANIFEST_PATH = "manifest.json"
@@ -160,11 +160,6 @@ class MigrationBundleBuilder:
             raise MigrationBundleError("Object storage returned duplicate keys")
         destination_root.mkdir(parents=True, exist_ok=True)
         for item in sorted(objects, key=lambda current: current.key):
-            content = storage.read(item.key)
-            if len(content) != item.size or content_digest(content) != item.sha256:
-                raise MigrationBundleError(
-                    f"Object changed while creating migration bundle: {item.key}"
-                )
             destination_path = destination_root.joinpath(
                 *PurePosixPath(item.key).parts
             )
@@ -173,7 +168,22 @@ class MigrationBundleBuilder:
                     f"Object key escaped migration staging: {item.key}"
                 )
             destination_path.parent.mkdir(parents=True, exist_ok=True)
-            destination_path.write_bytes(content)
+            digest = hashlib.sha256()
+            size = 0
+            try:
+                with destination_path.open("xb") as destination:
+                    for chunk in storage.iter_bytes(item.key):
+                        size += len(chunk)
+                        digest.update(chunk)
+                        destination.write(chunk)
+            except Exception:
+                destination_path.unlink(missing_ok=True)
+                raise
+            if size != item.size or digest.hexdigest() != item.sha256:
+                destination_path.unlink(missing_ok=True)
+                raise MigrationBundleError(
+                    f"Object changed while creating migration bundle: {item.key}"
+                )
 
 
 class MigrationBundleVerifier:

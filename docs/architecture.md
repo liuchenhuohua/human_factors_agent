@@ -376,14 +376,17 @@ DatasetWorkflow.upload
 
 ## 不可变对象存储
 
-`ObjectStorage` 是 PDF、CSV 与迁移工具共享的深模块接口，只公开 `inspect/read/list/write/delete`。
-接口约定 key 必须是规范化的 POSIX 相对路径；write 必须校验可选的预期 SHA-256，同键同内容
-幂等返回，同键异内容明确冲突。调用方因此不再分别处理路径逃逸、临时文件、条件写入或哈希。
+`ObjectStorage` 是 PDF、CSV 与迁移工具共享的深模块接口。除兼容小对象调用的
+`inspect/read/list/write/delete` 外，它公开 `iter_bytes/write_stream` 两个分块入口。接口约定 key
+必须是规范化的 POSIX 相对路径；流式写入必须预先声明大小和 SHA-256，模块在发布前逐块核对；
+同键同内容幂等返回，同键异内容明确冲突。调用方因此不再分别处理路径逃逸、临时文件、条件
+写入、分块循环或哈希。
 
 `LocalObjectStorage` 延迟到真正写入时才创建目录，保证 dry-run 不产生空目录；发布使用同目录
-临时文件和不覆盖目标的原子操作。`S3ObjectStorage` 接受注入的 boto 风格客户端，用
-`IfNoneMatch="*"` 避免覆盖并写入 SHA-256 metadata。inspect 会读取实际对象重新计算摘要，
-因此损坏或外部替换不会被陈旧 metadata 掩盖。
+临时文件和不覆盖目标的原子操作；流式写入过程中同时累计大小和摘要，失败会清除临时文件。
+`S3ObjectStorage` 接受注入的 boto 风格客户端，用 `IfNoneMatch="*"` 避免覆盖并写入 SHA-256
+metadata。它把输入分块写入磁盘临时流，验证后以文件流上传；inspect 仍会流式读取实际对象重新
+计算摘要，因此损坏或外部替换不会被陈旧 metadata 掩盖。
 
 `ObjectStorageRuntime` 根据 `HFA_OBJECT_STORAGE_BACKEND` 统一装配 documents 与 datasets 两个
 namespace，并负责共享 S3 HTTP 客户端的生命周期。内置 `HttpS3Client` 使用现有 httpx 实现
@@ -391,9 +394,10 @@ namespace，并负责共享 S3 HTTP 客户端的生命周期。内置 `HttpS3Cli
 和可选 session token 都参与签名。默认拒绝明文 HTTP；path/virtual addressing style 可配置，
 以同时覆盖 AWS S3 和 MinIO 类兼容 endpoint。凭据只从 `SecretStr` 取值，不进入审计报告。
 
-应用工作流、迁移包创建和迁移恢复使用同一个 runtime。创建器通过 `list/read` 枚举两个
+应用工作流、迁移包创建和迁移恢复使用同一个 runtime。创建器通过 `list/iter_bytes` 枚举两个
 namespace，不再依赖本地目录：S3 adapter 处理分页，Local adapter 安全遍历文件。每个对象在列出后
-会重新读取并核对大小和 SHA-256；导出期间发生变化时整个创建操作失败，避免产出不一致备份。
+会分块复制并核对大小和 SHA-256；恢复器通过 `write_stream` 从已验证的归档载荷逐块发布。导出期间
+发生变化时整个创建操作失败，避免产出不一致备份。
 
 ## 统计执行与结果审批
 
@@ -542,7 +546,7 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将把对象接口和迁移归档改为分块流式处理，避免大文件完整驻留内存；随后增加任务租约、
-心跳与服务器推送事件，为多进程部署和低延迟进度更新打基础。之后再补充真实模型集成测试、组织
-模板、预注册与伦理材料导出。
+下一切片将增加后台任务租约、心跳与过期任务接管，为多进程部署打基础；随后增加服务器推送事件，
+让任务中心不再轮询。之后把 PDF/CSV HTTP 上传改为临时文件与流式验证，并补充真实模型集成测试、
+组织模板、预注册与伦理材料导出。
 

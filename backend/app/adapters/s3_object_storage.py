@@ -1,4 +1,6 @@
-from collections.abc import Mapping
+import hashlib
+import tempfile
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, Protocol
 
 from app.object_storage import (
@@ -6,8 +8,10 @@ from app.object_storage import (
     ObjectStorageError,
     StoredObject,
     content_digest,
+    validated_chunks,
     validate_object_key,
     validate_object_prefix,
+    validate_stream_metadata,
 )
 
 
@@ -47,14 +51,24 @@ class S3ObjectStorage:
             if _error_code(error) in {"404", "NoSuchKey", "NotFound"}:
                 return None
             raise ObjectStorageError(f"Could not inspect S3 object: {normalized}") from error
-        content = self.read(normalized)
+        size = int(response.get("ContentLength", 0))
         return StoredObject(
             key=normalized,
-            size=len(content),
-            sha256=content_digest(content),
+            size=size,
+            sha256=self._stream_digest(normalized),
         )
 
     def read(self, key: str) -> bytes:
+        return b"".join(self.iter_bytes(key))
+
+    def iter_bytes(
+        self,
+        key: str,
+        *,
+        chunk_size: int = 1024 * 1024,
+    ) -> Iterator[bytes]:
+        if chunk_size <= 0:
+            raise ValueError("chunk_size must be positive")
         normalized = validate_object_key(key)
         try:
             response = self._client.get_object(
@@ -63,11 +77,14 @@ class S3ObjectStorage:
             )
             body = response["Body"]
             try:
-                return body.read()
+                while chunk := body.read(chunk_size):
+                    yield chunk
             finally:
                 close = getattr(body, "close", None)
                 if close is not None:
                     close()
+        except ObjectStorageError:
+            raise
         except Exception as error:
             raise ObjectStorageError(f"Could not read S3 object: {normalized}") from error
 
@@ -141,37 +158,65 @@ class S3ObjectStorage:
         content_type: str = "application/octet-stream",
         expected_sha256: str | None = None,
     ) -> StoredObject:
-        normalized = validate_object_key(key)
         digest = content_digest(content)
         if expected_sha256 is not None and digest != expected_sha256:
             raise ObjectStorageError(
-                f"Object content does not match expected SHA-256: {normalized}"
+                f"Object content does not match expected SHA-256: {key}"
             )
+        return self.write_stream(
+            key,
+            (content,),
+            size=len(content),
+            sha256=digest,
+            content_type=content_type,
+        )
+
+    def write_stream(
+        self,
+        key: str,
+        chunks: Iterable[bytes],
+        *,
+        size: int,
+        sha256: str,
+        content_type: str = "application/octet-stream",
+    ) -> StoredObject:
+        normalized = validate_object_key(key)
+        validate_stream_metadata(size=size, sha256=sha256)
         existing = self.inspect(normalized)
         if existing is not None:
-            if existing.sha256 == digest and existing.size == len(content):
+            if existing.sha256 == sha256 and existing.size == size:
                 return existing
             raise ObjectConflictError(f"Object already exists with other content: {normalized}")
         try:
-            self._client.put_object(
-                Bucket=self._bucket,
-                Key=self._remote_key(normalized),
-                Body=content,
-                ContentLength=len(content),
-                ContentType=content_type,
-                Metadata={"sha256": digest},
-                IfNoneMatch="*",
-            )
+            with tempfile.TemporaryFile() as body:
+                for chunk in validated_chunks(chunks, size=size, sha256=sha256):
+                    body.write(chunk)
+                body.seek(0)
+                self._client.put_object(
+                    Bucket=self._bucket,
+                    Key=self._remote_key(normalized),
+                    Body=body,
+                    ContentLength=size,
+                    ContentType=content_type,
+                    Metadata={"sha256": sha256},
+                    IfNoneMatch="*",
+                )
+        except ObjectStorageError:
+            raise
         except Exception as error:
             if _error_code(error) in {"409", "412", "ConditionalRequestConflict", "PreconditionFailed"}:
                 raced = self.inspect(normalized)
-                if raced is not None and raced.sha256 == digest:
+                if (
+                    raced is not None
+                    and raced.sha256 == sha256
+                    and raced.size == size
+                ):
                     return raced
                 raise ObjectConflictError(
                     f"Object appeared with other content: {normalized}"
                 ) from error
             raise ObjectStorageError(f"Could not write S3 object: {normalized}") from error
-        return StoredObject(key=normalized, size=len(content), sha256=digest)
+        return StoredObject(key=normalized, size=size, sha256=sha256)
 
     def delete(self, key: str) -> None:
         normalized = validate_object_key(key)
@@ -185,6 +230,12 @@ class S3ObjectStorage:
 
     def _remote_key(self, key: str) -> str:
         return f"{self._prefix}/{key}" if self._prefix else key
+
+    def _stream_digest(self, key: str) -> str:
+        digest = hashlib.sha256()
+        for chunk in self.iter_bytes(key):
+            digest.update(chunk)
+        return digest.hexdigest()
 
 
 def _error_code(error: Exception) -> str | None:

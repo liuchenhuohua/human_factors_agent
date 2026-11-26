@@ -1,10 +1,9 @@
 import hashlib
 import hmac
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import datetime, timezone
-from io import BytesIO
-from typing import Any, Literal
+from typing import Any, BinaryIO, Literal
 from urllib.parse import quote, urlsplit
 from xml.etree import ElementTree
 
@@ -15,6 +14,35 @@ class HttpS3Error(RuntimeError):
     def __init__(self, status_code: int, message: str) -> None:
         super().__init__(message)
         self.response = {"Error": {"Code": str(status_code)}}
+
+
+class _HttpxStreamingBody:
+    def __init__(self, response: httpx.Response) -> None:
+        self._response = response
+        self._chunks = response.iter_bytes(chunk_size=64 * 1024)
+        self._buffer = bytearray()
+        self._closed = False
+
+    def read(self, size: int = -1) -> bytes:
+        if self._closed:
+            return b""
+        if size < 0:
+            result = bytes(self._buffer) + b"".join(self._chunks)
+            self._buffer.clear()
+            return result
+        while len(self._buffer) < size:
+            try:
+                self._buffer.extend(next(self._chunks))
+            except StopIteration:
+                break
+        result = bytes(self._buffer[:size])
+        del self._buffer[:size]
+        return result
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._response.close()
 
 
 class HttpS3Client:
@@ -73,8 +101,17 @@ class HttpS3Client:
         }
 
     def get_object(self, *, Bucket: str, Key: str) -> Mapping[str, Any]:
-        response = self._request("GET", Bucket, Key)
-        return {"Body": BytesIO(response.content)}
+        url = self._object_url(Bucket, Key)
+        headers = self._signed_headers("GET", url, b"", {})
+        request = self._client.build_request("GET", url, headers=headers)
+        response = self._client.send(request, stream=True)
+        if response.status_code >= 300:
+            response.close()
+            raise HttpS3Error(
+                response.status_code,
+                f"S3 request failed with HTTP {response.status_code}",
+            )
+        return {"Body": _HttpxStreamingBody(response)}
 
     def list_objects_v2(self, **kwargs: Any) -> Mapping[str, Any]:
         query = {
@@ -118,23 +155,37 @@ class HttpS3Client:
         }
 
     def put_object(self, **kwargs: Any) -> Mapping[str, Any]:
-        body = bytes(kwargs["Body"])
+        body = kwargs["Body"]
+        content_length = int(
+            kwargs["ContentLength"]
+            if "ContentLength" in kwargs
+            else _body_length(body)
+        )
+        metadata = kwargs.get("Metadata") or {}
+        metadata_digest = metadata.get("sha256")
+        payload_hash = (
+            str(metadata_digest)
+            if isinstance(metadata_digest, str)
+            and re.fullmatch(r"[0-9a-f]{64}", metadata_digest)
+            else _body_digest(body)
+        )
         headers = {
-            "content-length": str(kwargs.get("ContentLength", len(body))),
+            "content-length": str(content_length),
             "content-type": str(
                 kwargs.get("ContentType", "application/octet-stream")
             ),
         }
         if if_none_match := kwargs.get("IfNoneMatch"):
             headers["if-none-match"] = str(if_none_match)
-        for name, value in (kwargs.get("Metadata") or {}).items():
+        for name, value in metadata.items():
             headers[f"x-amz-meta-{str(name).lower()}"] = str(value)
         self._request(
             "PUT",
             str(kwargs["Bucket"]),
             str(kwargs["Key"]),
-            body=body,
+            body=_body_content(body),
             headers=headers,
+            payload_hash=payload_hash,
         )
         return {}
 
@@ -148,9 +199,10 @@ class HttpS3Client:
         bucket: str,
         key: str,
         *,
-        body: bytes = b"",
+        body: bytes | Iterable[bytes] = b"",
         headers: Mapping[str, str] | None = None,
         query: Mapping[str, str] | None = None,
+        payload_hash: str | None = None,
     ) -> httpx.Response:
         url = self._object_url(bucket, key)
         query_string = _canonical_query(query or {})
@@ -159,8 +211,9 @@ class HttpS3Client:
         signed_headers = self._signed_headers(
             method,
             url,
-            body,
+            body if isinstance(body, bytes) else b"",
             dict(headers or {}),
+            payload_hash=payload_hash,
         )
         response = self._client.request(
             method,
@@ -191,12 +244,14 @@ class HttpS3Client:
         url: str,
         body: bytes,
         headers: dict[str, str],
+        *,
+        payload_hash: str | None = None,
     ) -> dict[str, str]:
         timestamp = self._now().astimezone(timezone.utc)
         amz_date = timestamp.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = timestamp.strftime("%Y%m%d")
         parsed = urlsplit(url)
-        payload_hash = hashlib.sha256(body).hexdigest()
+        payload_hash = payload_hash or hashlib.sha256(body).hexdigest()
         reserved = {
             "authorization",
             "host",
@@ -274,6 +329,38 @@ def _signing_key(secret: str, date_stamp: str, region: str) -> bytes:
     ).digest()
     service_key = hmac.new(region_key, b"s3", hashlib.sha256).digest()
     return hmac.new(service_key, b"aws4_request", hashlib.sha256).digest()
+
+
+def _body_length(body: bytes | BinaryIO) -> int:
+    if isinstance(body, bytes):
+        return len(body)
+    position = body.tell()
+    body.seek(0, 2)
+    length = body.tell() - position
+    body.seek(position)
+    return length
+
+
+def _body_digest(body: bytes | BinaryIO) -> str:
+    if isinstance(body, bytes):
+        return hashlib.sha256(body).hexdigest()
+    position = body.tell()
+    digest = hashlib.sha256()
+    while chunk := body.read(1024 * 1024):
+        digest.update(chunk)
+    body.seek(position)
+    return digest.hexdigest()
+
+
+def _body_content(body: bytes | BinaryIO) -> bytes | Iterator[bytes]:
+    if isinstance(body, bytes):
+        return body
+
+    def chunks() -> Iterator[bytes]:
+        while chunk := body.read(1024 * 1024):
+            yield chunk
+
+    return chunks()
 
 
 def _canonical_query(values: Mapping[str, str]) -> str:

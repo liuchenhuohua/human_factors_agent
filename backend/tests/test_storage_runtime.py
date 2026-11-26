@@ -36,7 +36,10 @@ class FakeS3Client:
 
     def put_object(self, **kwargs):
         self.puts.append(kwargs)
-        self.objects[(kwargs["Bucket"], kwargs["Key"])] = bytes(kwargs["Body"])
+        body = kwargs["Body"]
+        self.objects[(kwargs["Bucket"], kwargs["Key"])] = (
+            body.read() if hasattr(body, "read") else bytes(body)
+        )
         return {}
 
     def delete_object(self, *, Bucket: str, Key: str):

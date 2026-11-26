@@ -58,8 +58,9 @@ class FakeS3Client:
         identity = (kwargs["Bucket"], kwargs["Key"])
         if kwargs.get("IfNoneMatch") == "*" and identity in self.objects:
             raise FakeS3Error("PreconditionFailed")
+        body = kwargs["Body"]
         self.objects[identity] = {
-            "content": bytes(kwargs["Body"]),
+            "content": body.read() if hasattr(body, "read") else bytes(body),
             "metadata": dict(kwargs["Metadata"]),
         }
         return {}
@@ -67,6 +68,11 @@ class FakeS3Client:
     def delete_object(self, *, Bucket: str, Key: str):
         self.objects.pop((Bucket, Key), None)
         return {}
+
+
+class StreamingReadStorage(LocalObjectStorage):
+    def read(self, key: str) -> bytes:
+        raise AssertionError(f"migration export buffered object {key}")
 
 
 def create_domain_database(path: Path) -> sqlite3.Connection:
@@ -125,8 +131,8 @@ def build_fixture_bundle(tmp_path: Path) -> tuple[Path, object]:
         manifest = MigrationBundleBuilder(
             domain_path,
             checkpoint_path,
-            LocalObjectStorage(documents),
-            LocalObjectStorage(datasets),
+            StreamingReadStorage(documents),
+            StreamingReadStorage(datasets),
         ).build(bundle_path)
     finally:
         open_domain_connection.close()

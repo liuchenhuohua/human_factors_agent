@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 
@@ -111,11 +112,12 @@ class BundleStorageRestorer:
         restored = 0
         if apply and not conflicts:
             for record, source, store, key in planned:
-                store.write(
+                store.write_stream(
                     key,
-                    source.read_bytes(),
+                    _file_chunks(source),
+                    size=record.size,
+                    sha256=record.sha256,
                     content_type=_content_type(record.category),
-                    expected_sha256=record.sha256,
                 )
                 restored += 1
 
@@ -262,3 +264,9 @@ class MigrationBundleRestorer:
 
 def _content_type(category: str) -> str:
     return "application/pdf" if category == "documents" else "text/csv"
+
+
+def _file_chunks(path: Path, chunk_size: int = 1024 * 1024) -> Iterator[bytes]:
+    with path.open("rb") as source:
+        while chunk := source.read(chunk_size):
+            yield chunk
