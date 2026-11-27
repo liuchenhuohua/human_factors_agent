@@ -133,6 +133,8 @@ MigrationJobWorkflow ──> BackgroundJobManager ──> 每进程有界线程�
       |                               ├─ SQLite：BEGIN IMMEDIATE 原子领取
       |                               └─ PostgreSQL：FOR UPDATE SKIP LOCKED
       |                                  + 租约 / 心跳 / fencing token
+      |                          └─ BackgroundJobEventStream
+      |                               └─ 去重快照 / 保活 / 定时重连
       v
 MigrationBundleBuilder ──> SQLite + ObjectStorage ──> 私有 ZIP
 ```
@@ -145,7 +147,7 @@ MigrationBundleBuilder ──> SQLite + ObjectStorage ──> 私有 ZIP
 `MigrationJobWorkflow` 是首个调用者。它在创建时注册 `migration_bundle` 操作，只允许管理员提交，
 以任务 UUID 与执行代次生成服务器控制的文件名，并复用 `MigrationBundleBuilder` 的阶段回调报告
 数据库快照、文献、数据集、manifest 和归档进度。
-HTTP 层返回 202，客户端用任务 ID 轮询状态，成功后从独立结果端点下载。应用关闭时先等待任务池，
+HTTP 层返回 202，客户端从 SSE 事件流接收状态，成功后从独立结果端点下载。应用关闭时先等待任务池，
 再关闭对象存储和数据库，避免后台工作使用已释放依赖。由于当前快照实现基于 SQLite Online
 Backup，PostgreSQL 模式会在提交任务前返回冲突响应，绝不读取可能残留的本地 SQLite 文件。
 
@@ -160,9 +162,15 @@ Backup，PostgreSQL 模式会在提交任务前返回冲突响应，绝不读取
 迁移结果目录或配置会话黏性，才能从任意实例下载 ZIP。失去租约的旧代次使用独立文件名，不会破坏
 获胜结果；其孤立文件需要后续保留期清理模块回收。
 
-前端 `TaskCenter` 是后台任务的展示模块，只需要后端地址和当前访问令牌。它自行完成任务列表读取、
-活动任务快速轮询、空闲降频、状态与阶段中文化、错误收敛和受控 ZIP 下载；主工作区只负责在管理员
-登录后挂载模块。任务中心不参与项目 ETag，因此备份进度刷新不会干扰研究产物的乐观并发控制。
+`BackgroundJobEventStream` 是 SSE 深模块。HTTP 层向它注入“读取当前用户可见任务”和“客户端是否
+断开”两个函数；模块负责 JSON 编码、相同快照去重、15 秒代理保活和 5 分钟连接上限。每次定时断开
+都会让浏览器重新携带 Bearer token 建连，从而周期性重新执行身份验证。它从共享数据库读取快照，
+所以连接落在哪个后端进程都能观察其他进程写入的状态；当前实现是每连接一次轻量数据库查询，未来
+连接规模扩大时可在这个 seam 后替换为 PostgreSQL LISTEN/NOTIFY 或共享消息总线。
+
+前端 `TaskCenter` 是后台任务的展示模块，只需要后端地址和当前访问令牌。它用 `fetch` 读取 SSE，
+自行解析事件、断线重连、状态与阶段中文化、错误收敛和受控 ZIP 下载；主工作区只负责在管理员登录
+后挂载模块。任务中心不参与项目 ETag，因此实时进度不会干扰研究产物的乐观并发控制。
 
 ### 完整迁移包恢复
 
@@ -550,7 +558,6 @@ PostgreSQL 使用由项目 UUID 稳定映射的事务级 advisory lock。锁覆�
 
 ## 下一模块
 
-下一切片将增加服务器推送事件，让任务中心不再轮询；随后加入过期任务结果文件清理策略。之后把
-PDF/CSV HTTP 上传改为临时文件与流式验证，并补充真实模型集成测试、组织模板、预注册与伦理材料
-导出。
+下一切片将加入过期任务结果文件清理策略，回收失去租约的旧代次 ZIP；随后把 PDF/CSV HTTP 上传
+改为临时文件与流式验证，并补充真实模型集成测试、组织模板、预注册与伦理材料导出。
 

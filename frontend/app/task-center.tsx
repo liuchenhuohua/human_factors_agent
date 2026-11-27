@@ -29,6 +29,8 @@ type BackgroundJob = {
   events: JobProgressEvent[];
 };
 
+type StreamState = "connecting" | "connected" | "reconnecting";
+
 const statusLabels: Record<JobStatus, string> = {
   queued: "等待执行",
   running: "正在备份",
@@ -53,6 +55,30 @@ const messageLabels: Record<string, string> = {
 
 function localizedMessage(message: string) {
   return messageLabels[message] ?? message;
+}
+
+function streamStateLabel(state: StreamState) {
+  if (state === "connected") return "实时更新";
+  if (state === "reconnecting") return "正在重新连接";
+  return "正在连接";
+}
+
+function parseSseBlock(block: string) {
+  let name = "message";
+  const data: string[] = [];
+  for (const line of block.split("\n")) {
+    if (!line || line.startsWith(":")) continue;
+    const separator = line.indexOf(":");
+    const field = separator >= 0 ? line.slice(0, separator) : line;
+    const value = separator >= 0 ? line.slice(separator + 1).trimStart() : "";
+    if (field === "event") name = value;
+    if (field === "data") data.push(value);
+  }
+  return data.length > 0 ? { name, data: data.join("\n") } : null;
+}
+
+function isAbortError(value: unknown) {
+  return value instanceof DOMException && value.name === "AbortError";
 }
 
 function formatTime(value: string | null) {
@@ -82,44 +108,71 @@ export function TaskCenter({
   const [creating, setCreating] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [streamState, setStreamState] = useState<StreamState>("connecting");
 
   useEffect(() => {
     let active = true;
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let controller: AbortController | null = null;
 
-    async function poll() {
-      let hasActiveJob = false;
+    async function connect() {
+      controller = new AbortController();
       try {
-        const response = await fetch(`${apiBase}/api/jobs`, {
-          headers: { Authorization: `Bearer ${accessToken}` },
+        const response = await fetch(`${apiBase}/api/jobs/events`, {
+          headers: {
+            Accept: "text/event-stream",
+            Authorization: `Bearer ${accessToken}`,
+          },
           cache: "no-store",
+          signal: controller.signal,
         });
         if (!response.ok) {
-          throw await responseError(response, "后台任务读取失败。");
+          throw await responseError(response, "实时任务连接失败。");
         }
-        const nextJobs = (await response.json()) as BackgroundJob[];
-        hasActiveJob = nextJobs.some(
-          (job) => job.status === "queued" || job.status === "running",
-        );
-        if (active) {
-          setJobs(nextJobs);
-          setError(null);
+        if (!response.body) {
+          throw new Error("浏览器没有提供实时响应流。");
+        }
+        setStreamState("connected");
+        setError(null);
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (active) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let boundary = buffer.indexOf("\n\n");
+          while (boundary >= 0) {
+            const block = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            const event = parseSseBlock(block);
+            if (event?.name === "jobs") {
+              const nextJobs = JSON.parse(event.data) as BackgroundJob[];
+              if (active) {
+                setJobs(nextJobs);
+                setError(null);
+              }
+            }
+            boundary = buffer.indexOf("\n\n");
+          }
         }
       } catch (caught) {
-        if (active) {
-          setError(caught instanceof Error ? caught.message : "后台任务读取失败。");
+        if (active && !isAbortError(caught)) {
+          setError(caught instanceof Error ? caught.message : "实时任务连接失败。");
         }
       } finally {
         if (active) {
-          timer = setTimeout(poll, hasActiveJob ? 1200 : 5000);
+          setStreamState("reconnecting");
+          reconnectTimer = setTimeout(connect, 1500);
         }
       }
     }
 
-    void poll();
+    void connect();
     return () => {
       active = false;
-      if (timer) clearTimeout(timer);
+      controller?.abort();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
     };
   }, [accessToken, apiBase]);
 
@@ -186,7 +239,7 @@ export function TaskCenter({
           <p>创建可校验的完整迁移包，并持续查看后台执行进度。</p>
         </div>
         <div className="task-center-actions">
-          <span>自动刷新</span>
+          <span>{streamStateLabel(streamState)}</span>
           <button
             type="button"
             disabled={creating || hasActiveJob}
