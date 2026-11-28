@@ -1,6 +1,8 @@
+import os
 import sqlite3
 from concurrent.futures import Executor, Future
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastapi import FastAPI
@@ -175,4 +177,27 @@ def test_postgres_mode_rejects_sqlite_migration_job(tmp_path: Path) -> None:
 
     assert response.status_code == 409
     assert "requires SQLite" in response.json()["detail"]
+    manager.close()
+
+
+def test_workflow_startup_removes_old_orphaned_result(tmp_path: Path) -> None:
+    export_root = tmp_path / "exports"
+    export_root.mkdir()
+    orphan = export_root / (
+        f"human-factors-migration-{uuid4()}-attempt-1.zip"
+    )
+    orphan.write_bytes(b"orphan")
+    os.utime(orphan, (1, 1))
+    manager = BackgroundJobManager(executor=InlineExecutor())
+
+    MigrationJobWorkflow(
+        manager,
+        domain_database_path=tmp_path / "domain.sqlite",
+        checkpoint_database_path=tmp_path / "checkpoints.sqlite",
+        document_storage=LocalObjectStorage(tmp_path / "documents"),
+        dataset_storage=LocalObjectStorage(tmp_path / "datasets"),
+        export_root=export_root,
+    )
+
+    assert not orphan.exists()
     manager.close()

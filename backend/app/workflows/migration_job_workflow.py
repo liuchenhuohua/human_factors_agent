@@ -1,3 +1,5 @@
+import logging
+from datetime import timedelta
 from pathlib import Path
 from uuid import UUID
 
@@ -5,7 +7,11 @@ from app.background_jobs import BackgroundJobManager, JobContext, JobNotFoundErr
 from app.domain.identity import UserAccount
 from app.domain.jobs import BackgroundJob, JobResultValue
 from app.migration_bundle import MigrationBundleBuilder
+from app.migration_result_cleanup import MigrationResultCleaner
 from app.object_storage import ObjectStorage
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class JobResultNotReadyError(RuntimeError):
@@ -30,6 +36,8 @@ class MigrationJobWorkflow:
         document_storage: ObjectStorage,
         dataset_storage: ObjectStorage,
         export_root: Path,
+        orphan_grace_hours: float = 1.0,
+        result_retention_days: float = 30.0,
     ) -> None:
         self._jobs = jobs
         self._domain_database_path = domain_database_path
@@ -37,6 +45,12 @@ class MigrationJobWorkflow:
         self._document_storage = document_storage
         self._dataset_storage = dataset_storage
         self._export_root = export_root.expanduser().resolve()
+        self._result_cleaner = MigrationResultCleaner(
+            self._export_root,
+            orphan_grace=timedelta(hours=orphan_grace_hours),
+            result_retention=timedelta(days=result_retention_days),
+        )
+        self._cleanup_results()
         self._jobs.register("migration_bundle", self._create_bundle)
 
     def start(self, user: UserAccount) -> BackgroundJob:
@@ -45,6 +59,7 @@ class MigrationJobWorkflow:
             raise MigrationJobUnavailableError(
                 "Migration bundle creation currently requires SQLite domain storage"
             )
+        self._cleanup_results()
         return self._jobs.submit(
             "migration_bundle",
             user.id,
@@ -88,6 +103,7 @@ class MigrationJobWorkflow:
         except Exception:
             output_path.unlink(missing_ok=True)
             raise
+        self._cleanup_results()
         return {
             "filename": output_path.name,
             "files": len(manifest.files),
@@ -98,6 +114,15 @@ class MigrationJobWorkflow:
         return self._export_root / (
             f"human-factors-migration-{job_id}-attempt-{attempt}.zip"
         )
+
+    def _cleanup_results(self) -> None:
+        report = self._result_cleaner.run(self._jobs.list())
+        if report.failures:
+            _LOGGER.warning(
+                "Migration result cleanup had %d failure(s): %s",
+                len(report.failures),
+                "; ".join(report.failures),
+            )
 
     @staticmethod
     def _require_admin(user: UserAccount) -> None:

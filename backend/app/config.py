@@ -38,6 +38,8 @@ class Settings(BaseSettings):
     background_job_lease_seconds: float = 30.0
     background_job_poll_seconds: float = 1.0
     migration_export_path: Path = Path("data/migrations")
+    migration_orphan_grace_hours: float = 1.0
+    migration_result_retention_days: float = 30.0
     session_hours: int = 168
 
     @field_validator(

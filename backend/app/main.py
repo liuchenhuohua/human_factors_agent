@@ -232,6 +232,8 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         document_storage=storage_runtime.documents,
         dataset_storage=storage_runtime.datasets,
         export_root=app_settings.migration_export_path,
+        orphan_grace_hours=app_settings.migration_orphan_grace_hours,
+        result_retention_days=app_settings.migration_result_retention_days,
     )
 
     @asynccontextmanager
@@ -249,7 +251,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.28.0",
+        version="0.29.0",
         lifespan=lifespan,
     )
     application.add_middleware(
