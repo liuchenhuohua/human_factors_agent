@@ -12,6 +12,12 @@ class IdentityStore(Protocol):
 
     def get_account(self, user_id: UUID) -> UserAccount | None: ...
 
+    def replace_password_and_delete_sessions(
+        self,
+        user_id: UUID,
+        password_digest: str,
+    ) -> None: ...
+
     def save_session(
         self,
         token_digest: str,

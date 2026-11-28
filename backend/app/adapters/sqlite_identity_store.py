@@ -75,6 +75,22 @@ class SQLiteIdentityStore:
             ).fetchone()
         return self._user_account(row) if row else None
 
+    def replace_password_and_delete_sessions(
+        self,
+        user_id: UUID,
+        password_digest: str,
+    ) -> None:
+        with self._lock, closing(self._connect()) as connection:
+            with connection:
+                connection.execute(
+                    "UPDATE user_accounts SET password_digest = ? WHERE id = ?",
+                    (password_digest, str(user_id)),
+                )
+                connection.execute(
+                    "DELETE FROM auth_sessions WHERE user_id = ?",
+                    (str(user_id),),
+                )
+
     def save_session(
         self,
         token_digest: str,

@@ -41,6 +41,16 @@ class IdentityWorkflow:
             raise AuthenticationError("Invalid email or password")
         return self._create_session(identity)
 
+    def reset_password(self, credentials: AuthCredentials) -> UserAccount:
+        identity = self._store.find_by_email(credentials.email)
+        if identity is None:
+            raise AuthenticationError("Account not found")
+        self._store.replace_password_and_delete_sessions(
+            identity.id,
+            self._hash_password(credentials.password),
+        )
+        return UserAccount.model_validate(identity)
+
     def authenticate(self, access_token: str) -> UserAccount:
         session = self._store.get_session(self._token_digest(access_token))
         if session is None:

@@ -215,6 +215,23 @@ class PostgresIdentityStore:
             row = connection.execute(query).mappings().one_or_none()
         return self._user_account(row) if row else None
 
+    def replace_password_and_delete_sessions(
+        self,
+        user_id: UUID,
+        password_digest: str,
+    ) -> None:
+        with self._engine.begin() as connection:
+            connection.execute(
+                sa.update(user_accounts)
+                .where(user_accounts.c.id == str(user_id))
+                .values(password_digest=password_digest)
+            )
+            connection.execute(
+                sa.delete(auth_sessions).where(
+                    auth_sessions.c.user_id == str(user_id)
+                )
+            )
+
     def save_session(
         self,
         token_digest: str,
