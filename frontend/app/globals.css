@@ -148,6 +148,24 @@ main {
 .auth-form-panel { align-self: center; padding: 52px; }
 .auth-form-panel h2 { margin: 8px 0 0; font-size: 28px; }
 .auth-form-panel form { margin-top: 30px; }
+.api-health {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 12px;
+  background: #f6f7f3;
+}
+.api-health-dot { width: 9px; height: 9px; border-radius: 50%; background: #a2aaa4; }
+.api-health.online .api-health-dot { background: #3d8558; }
+.api-health.offline .api-health-dot { background: #bd4f45; }
+.api-health div { display: grid; gap: 2px; }
+.api-health strong { font-size: 12px; }
+.api-health small { color: var(--muted); font-size: 10px; }
+.api-health button { padding: 7px 9px; font-size: 10px; }
 .auth-mode-switch {
   width: 100%;
   margin-top: 18px;

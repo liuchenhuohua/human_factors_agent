@@ -1,3 +1,4 @@
+import logging
 import sqlite3
 from pathlib import Path
 
@@ -46,6 +47,20 @@ def test_store_initialization_upgrades_a_fresh_database(tmp_path: Path) -> None:
     assert EXPECTED_TABLES <= table_names(database_path)
     manager = DatabaseMigrationManager(sqlite_database_url(database_path))
     assert manager.current_revision() == "20261126_0003"
+
+
+def test_database_migration_keeps_server_logging_enabled(tmp_path: Path) -> None:
+    logger = logging.getLogger("uvicorn.error")
+    original_disabled = logger.disabled
+    logger.disabled = False
+    try:
+        DatabaseMigrationManager(
+            sqlite_database_url(tmp_path / "logging.db")
+        ).upgrade()
+
+        assert logger.disabled is False
+    finally:
+        logger.disabled = original_disabled
 
 
 def test_migration_adopts_legacy_tables_without_losing_data(tmp_path: Path) -> None:

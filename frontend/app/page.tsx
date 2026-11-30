@@ -1,6 +1,11 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  checkApiHealth,
+  describeApiError,
+  type ApiHealthStatus,
+} from "./api-status";
 import { TaskCenter } from "./task-center";
 
 type ProjectStage =
@@ -592,8 +597,21 @@ export default function Home() {
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [apiHealth, setApiHealth] = useState<ApiHealthStatus>("checking");
   const [revisionConflict, setRevisionConflict] = useState(false);
   const workspaceRevision = useRef<string | null>(null);
+
+  async function refreshApiHealth() {
+    setApiHealth("checking");
+    setApiHealth(await checkApiHealth(apiBase));
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshApiHealth();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -691,12 +709,14 @@ export default function Home() {
         throw new Error(body?.detail ?? "登录失败，请检查输入。 ");
       }
       const session = (await response.json()) as AuthSession;
+      setApiHealth("online");
       window.localStorage.setItem("hfa_access_token", session.access_token);
       setAccessToken(session.access_token);
       setCurrentUser(session.user);
       setProjectSummaries([]);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "发生未知错误");
+      if (caught instanceof TypeError) setApiHealth("offline");
+      setError(describeApiError(caught, apiBase, "发生未知错误"));
     } finally {
       setLoading(false);
     }
@@ -1335,8 +1355,11 @@ export default function Home() {
   if (!currentUser || !accessToken) {
     return (
       <AuthGate
+        apiBase={apiBase}
+        apiHealth={apiHealth}
         error={error}
         loading={loading}
+        onCheckApi={refreshApiHealth}
         onSubmit={submitAuthentication}
       />
     );
@@ -1657,12 +1680,18 @@ export default function Home() {
 }
 
 function AuthGate({
+  apiBase,
+  apiHealth,
   loading,
   error,
+  onCheckApi,
   onSubmit,
 }: {
+  apiBase: string;
+  apiHealth: ApiHealthStatus;
   loading: boolean;
   error: string | null;
+  onCheckApi: () => Promise<void>;
   onSubmit: (
     mode: "register" | "login",
     email: string,
@@ -1695,6 +1724,24 @@ function AuthGate({
           </div>
         </div>
         <div className="auth-form-panel">
+          <div className={`api-health ${apiHealth}`} role="status">
+            <span className="api-health-dot" />
+            <div>
+              <strong>
+                {apiHealth === "checking"
+                  ? "正在检查后端"
+                  : apiHealth === "online"
+                    ? "后端已连接"
+                    : "后端不可达"}
+              </strong>
+              <small>{apiBase}</small>
+            </div>
+            {apiHealth === "offline" && (
+              <button disabled={loading} onClick={() => void onCheckApi()} type="button">
+                重新检查
+              </button>
+            )}
+          </div>
           <span className="section-kicker">{mode === "login" ? "账户登录" : "创建账户"}</span>
           <h2>{mode === "login" ? "回到研究工作台" : "建立个人研究空间"}</h2>
           <form onSubmit={submit}>

@@ -199,3 +199,29 @@ def test_complete_application_protects_research_routes(tmp_path: Path) -> None:
             f"/api/jobs/{job_id}/result",
             headers=auth(restarted_token),
         ).status_code == 200
+
+
+def test_both_local_frontend_addresses_can_reach_the_api(tmp_path: Path) -> None:
+    from app.config import Settings
+    from app.main import create_app
+
+    settings = Settings(
+        database_path=tmp_path / "cors.db",
+        checkpoint_database_path=tmp_path / "checkpoints.sqlite",
+        document_storage_path=tmp_path / "documents",
+        dataset_storage_path=tmp_path / "datasets",
+        migration_export_path=tmp_path / "migrations",
+    )
+    with TestClient(create_app(settings)) as client:
+        for origin in ("http://localhost:3000", "http://127.0.0.1:3000"):
+            response = client.options(
+                "/api/auth/login",
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "POST",
+                    "Access-Control-Request-Headers": "content-type",
+                },
+            )
+
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == origin
