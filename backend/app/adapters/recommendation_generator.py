@@ -1,9 +1,9 @@
 import json
 from uuid import uuid4
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.analysis import AnalysisResult
 from app.domain.evidence import AppraisalConfidence, EvidenceSynthesis
@@ -259,7 +259,7 @@ class OpenAIRecommendationGenerator:
     prompt_version = "recommendation-v1"
     generator_name = "openai"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
         self.model = generator.model
 

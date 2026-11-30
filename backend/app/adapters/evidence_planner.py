@@ -1,9 +1,9 @@
 import json
 from datetime import datetime, timezone
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.evidence import SearchPlan, SearchPlanContent
 from app.domain.evidence_ports import EvidencePlanningError
@@ -68,7 +68,7 @@ class RuleBasedEvidencePlanner:
 class OpenAIEvidencePlanner:
     prompt_version = "evidence-plan-v1"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
 
     def plan(self, project: Project) -> SearchPlan:

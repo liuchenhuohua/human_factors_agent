@@ -1,8 +1,8 @@
 import json
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.evidence import EvidenceSynthesis
 from app.domain.experiment import (
@@ -221,7 +221,7 @@ class RuleBasedExperimentDesigner:
 class OpenAIExperimentDesigner:
     prompt_version = "experiment-design-v1"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
 
     def design(

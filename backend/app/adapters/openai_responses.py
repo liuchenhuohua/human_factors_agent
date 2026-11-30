@@ -1,13 +1,11 @@
-from typing import TypeVar
-
 import httpx
 from pydantic import BaseModel
 
-OutputModel = TypeVar("OutputModel", bound=BaseModel)
-
-
-class StructuredGenerationError(RuntimeError):
-    """Raised when a model cannot return a schema-valid artifact."""
+from app.adapters.llm_generator import (
+    OutputModel,
+    StructuredGenerationError,
+    clean_openai_schema,
+)
 
 
 class OpenAIResponsesGenerator:
@@ -53,7 +51,7 @@ class OpenAIResponsesGenerator:
                     "type": "json_schema",
                     "name": schema_name,
                     "strict": True,
-                    "schema": self._openai_schema(output_type),
+                    "schema": clean_openai_schema(output_type),
                 }
             },
         }
@@ -71,21 +69,6 @@ class OpenAIResponsesGenerator:
     def close(self) -> None:
         if self._owns_client:
             self._client.close()
-
-    @staticmethod
-    def _openai_schema(output_type: type[BaseModel]) -> dict:
-        def clean(value):
-            if isinstance(value, dict):
-                return {
-                    key: clean(item)
-                    for key, item in value.items()
-                    if key not in {"default", "minLength", "maxLength", "title"}
-                }
-            if isinstance(value, list):
-                return [clean(item) for item in value]
-            return value
-
-        return clean(output_type.model_json_schema())
 
     @staticmethod
     def _extract_output_text(response_data: dict) -> str:

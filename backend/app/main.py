@@ -8,6 +8,8 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.adapters.openai_problem_framer import OpenAIProblemFramer
 from app.adapters.decision_package_exporter import DecisionPackageExporter
+from app.adapters.llm_generator import StructuredGenerator
+from app.adapters.openai_chat_completions import OpenAIChatCompletionsGenerator
 from app.adapters.openai_responses import OpenAIResponsesGenerator
 from app.adapters.crossref_search import CrossrefLiteratureSearch
 from app.adapters.evidence_planner import OpenAIEvidencePlanner, RuleBasedEvidencePlanner
@@ -75,11 +77,25 @@ from app.workflows.project_revision_workflow import ProjectRevisionWorkflow
 
 def build_problem_framer(
     app_settings: Settings,
-) -> tuple[ProblemFramer, OpenAIResponsesGenerator | None]:
-    if app_settings.llm_api_key is None:
+) -> tuple[ProblemFramer, StructuredGenerator | None]:
+    api_key = (
+        app_settings.llm_api_key.get_secret_value()
+        if app_settings.llm_api_key is not None
+        else None
+    )
+    if app_settings.llm_api_mode == "chat_completions":
+        generator: StructuredGenerator = OpenAIChatCompletionsGenerator(
+            api_key=api_key,
+            model=app_settings.llm_model,
+            base_url=app_settings.llm_base_url,
+            structured_output_mode=app_settings.llm_structured_output_mode,
+            timeout_seconds=app_settings.llm_timeout_seconds,
+        )
+        return OpenAIProblemFramer(generator), generator
+    if api_key is None:
         return RuleBasedProblemFramer(), None
     generator = OpenAIResponsesGenerator(
-        api_key=app_settings.llm_api_key.get_secret_value(),
+        api_key=api_key,
         model=app_settings.llm_model,
         base_url=app_settings.llm_base_url,
         timeout_seconds=app_settings.llm_timeout_seconds,
@@ -251,7 +267,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
 
     application = FastAPI(
         title=app_settings.app_name,
-        version="0.29.0",
+        version="0.30.0",
         lifespan=lifespan,
     )
     application.add_middleware(

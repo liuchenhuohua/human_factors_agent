@@ -2,9 +2,9 @@ import json
 
 from pydantic import BaseModel, ConfigDict
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.evidence import (
     AppraisalConcern,
@@ -117,7 +117,7 @@ class RuleBasedEvidenceAppraiser:
 class OpenAIEvidenceAppraiser:
     prompt_version = "evidence-appraisal-v1"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
 
     def appraise(
@@ -204,7 +204,7 @@ class RuleBasedEvidenceSynthesizer:
 class OpenAIEvidenceSynthesizer:
     prompt_version = "evidence-synthesis-v1"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
 
     def synthesize(self, project: Project, review: EvidenceReview) -> EvidenceSynthesis:

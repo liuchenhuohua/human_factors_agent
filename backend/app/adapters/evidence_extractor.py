@@ -1,9 +1,9 @@
 import json
 import re
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.evidence import (
     EvidenceDocument,
@@ -71,7 +71,7 @@ class OpenAIEvidenceExtractor:
 
     def __init__(
         self,
-        generator: OpenAIResponsesGenerator,
+        generator: StructuredGenerator,
         max_input_characters: int = 100_000,
     ) -> None:
         self._generator = generator

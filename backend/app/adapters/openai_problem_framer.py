@@ -1,8 +1,8 @@
 import json
 
-from app.adapters.openai_responses import (
-    OpenAIResponsesGenerator,
+from app.adapters.llm_generator import (
     StructuredGenerationError,
+    StructuredGenerator,
 )
 from app.domain.ports import ProblemFramingError
 from app.domain.project import (
@@ -17,7 +17,7 @@ from app.domain.project import (
 class OpenAIProblemFramer:
     prompt_version = "problem-framing-v1"
 
-    def __init__(self, generator: OpenAIResponsesGenerator) -> None:
+    def __init__(self, generator: StructuredGenerator) -> None:
         self._generator = generator
 
     def identify_gaps(self, intake: ProjectIntake) -> list[ClarificationQuestion]:

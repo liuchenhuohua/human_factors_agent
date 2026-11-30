@@ -4,16 +4,23 @@ from typing import Literal
 from pydantic import SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.adapters.llm_generator import StructuredOutputMode
+
 
 class Settings(BaseSettings):
     app_name: str = "人因工程个人助手"
     database_path: Path = Path("human_factors.db")
     database_url: SecretStr | None = None
     checkpoint_database_path: Path = Path("workflow_checkpoints.sqlite")
-    allowed_origins: list[str] = ["http://localhost:3000"]
+    allowed_origins: list[str] = [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+    ]
     llm_api_key: SecretStr | None = None
     llm_base_url: str = "https://api.openai.com/v1"
     llm_model: str = "gpt-6-luna"
+    llm_api_mode: Literal["responses", "chat_completions"] = "responses"
+    llm_structured_output_mode: StructuredOutputMode = "json_object"
     llm_timeout_seconds: float = 60.0
     crossref_base_url: str = "https://api.crossref.org/v1"
     crossref_timeout_seconds: float = 30.0
