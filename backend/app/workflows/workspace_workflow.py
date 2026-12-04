@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Protocol
 from uuid import UUID
 
 from app.domain.project import Project, ProjectStage, utc_now
@@ -13,6 +14,10 @@ from app.workflows.project_workflow import ProjectWorkflow
 from app.workflows.recommendation_workflow import RecommendationWorkflow
 
 
+class ProjectPurger(Protocol):
+    def purge(self, project_id: UUID) -> None: ...
+
+
 class ProjectWorkspaceWorkflow:
     """Restore a complete project without exposing storage layout to callers."""
 
@@ -25,7 +30,9 @@ class ProjectWorkspaceWorkflow:
         dataset_workflow: DatasetWorkflow,
         analysis_workflow: AnalysisWorkflow,
         recommendation_workflow: RecommendationWorkflow,
+        project_purger: ProjectPurger | None = None,
     ) -> None:
+        self._project_purger = project_purger
         self._project_workflow = project_workflow
         self._evidence_workflow = evidence_workflow
         self._experiment_workflow = experiment_workflow
@@ -41,6 +48,13 @@ class ProjectWorkspaceWorkflow:
             if project_ids is None or project.id in project_ids
         ]
         return sorted(summaries, key=lambda item: item.updated_at, reverse=True)
+
+    def delete(self, project_id: UUID) -> None:
+        if self._project_workflow.get(project_id) is None:
+            raise KeyError(f"Project {project_id} not found")
+        if self._project_purger is None:
+            raise RuntimeError("Project deletion is not configured")
+        self._project_purger.purge(project_id)
 
     def get(self, project_id: UUID) -> ProjectWorkspaceSnapshot:
         project = self._project_workflow.get(project_id)

@@ -599,6 +599,8 @@ export default function Home() {
   const [authReady, setAuthReady] = useState(false);
   const [apiHealth, setApiHealth] = useState<ApiHealthStatus>("checking");
   const [revisionConflict, setRevisionConflict] = useState(false);
+  const [viewStage, setViewStage] = useState<number | null>(null);
+  const [showAdmin, setShowAdmin] = useState(false);
   const workspaceRevision = useRef<string | null>(null);
 
   async function refreshApiHealth() {
@@ -744,6 +746,60 @@ export default function Home() {
     setError(null);
   }
 
+  function resetWorkspaceState() {
+    setProject(null);
+    setEvidence(null);
+    setExperimentPlan(null);
+    setPreparation(null);
+    setDatasetRegistry(null);
+    setAnalysisWorkspace(null);
+    setRecommendationReport(null);
+    setAnswers({});
+    setEditing(false);
+    setViewStage(null);
+    setRevisionConflict(false);
+    workspaceRevision.current = null;
+  }
+
+  function startNewProject() {
+    resetWorkspaceState();
+    setError(null);
+  }
+
+  async function deleteProject(summary: ProjectSummary) {
+    if (
+      !window.confirm(
+        `确定删除项目「${summary.name}」吗？\n项目的问题界定、证据、实验、数据和分析记录将被永久删除，且无法恢复。`,
+      )
+    ) {
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const headers = { Authorization: `Bearer ${accessToken}` };
+      const snapshot = await fetch(`${apiBase}/api/projects/${summary.id}/workspace`, {
+        headers,
+      });
+      if (!snapshot.ok) throw new Error("无法读取项目最新状态，删除已取消。");
+      const etag = snapshot.headers.get("ETag");
+      const response = await fetch(`${apiBase}/api/projects/${summary.id}`, {
+        method: "DELETE",
+        headers: etag ? { ...headers, "If-Match": etag } : headers,
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.detail ?? "项目删除失败。");
+      }
+      if (project?.id === summary.id) resetWorkspaceState();
+      await refreshWorkspaces();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "发生未知错误");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function refreshWorkspaces() {
     const response = await authorizedFetch(`${apiBase}/api/workspaces`);
     if (response.ok) {
@@ -771,6 +827,7 @@ export default function Home() {
       setRecommendationReport(workspace.recommendation_report);
       setAnswers(workspace.project.clarification_answers);
       setEditing(false);
+      setViewStage(null);
       setRevisionConflict(false);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "发生未知错误");
@@ -842,14 +899,7 @@ export default function Home() {
       .split("\n")
       .map((item) => item.trim())
       .filter(Boolean);
-    setAnswers({});
-    setEditing(false);
-    setEvidence(null);
-    setExperimentPlan(null);
-    setPreparation(null);
-    setDatasetRegistry(null);
-    setAnalysisWorkspace(null);
-    setRecommendationReport(null);
+    resetWorkspaceState();
     const created = await requestProject("/api/projects", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1365,317 +1415,390 @@ export default function Home() {
     );
   }
 
+  const currentStep = recommendationReport || analysisWorkspace?.result?.status === "approved"
+    ? 4
+    : datasetRegistry || preparation?.data_contract?.status === "approved"
+    ? 3
+    : experimentPlan
+    ? 2
+    : evidence || project?.stage === "problem_frame_approved"
+    ? 1
+    : 0;
+  const activeStep = viewStage !== null && viewStage <= currentStep ? viewStage : currentStep;
+  const isViewingPast = activeStep < currentStep;
+
+  function selectStep(index: number) {
+    if (index > currentStep) return;
+    setViewStage(index === currentStep ? null : index);
+    setEditing(false);
+  }
+
   return (
-    <main>
-      <header className="hero">
-        <div>
-          <span className="eyebrow">HUMAN FACTORS RESEARCH COPILOT</span>
-          <h1>把现场痛点，变成可验证的人因问题。</h1>
-          <p>Agent 先澄清关键信息，再生成可编辑、可追溯的问题界定。</p>
-        </div>
-        <div className="account-card">
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="brand">
+          <span className="brand-mark">HF</span>
           <div>
-            <span className="status-dot" />
-            <span>
-              <strong>{currentUser.email}</strong>
-              安全研究工作区
-            </span>
+            <strong>人因研究助手</strong>
+            <small>Human Factors Copilot</small>
           </div>
-          <button onClick={logout}>退出</button>
         </div>
-      </header>
-
-      {currentUser.is_admin && (
-        <TaskCenter apiBase={apiBase} accessToken={accessToken} />
-      )}
-
-      <ProjectHistory
-        projects={projectSummaries}
-        activeProjectId={project?.id ?? null}
-        loading={loading}
-        onOpen={loadWorkspace}
-      />
-
-      <WorkflowStrip
-        stage={project?.stage ?? "intake"}
-        evidence={evidence}
-        experimentPlan={experimentPlan}
-        datasetRegistry={datasetRegistry}
-        recommendationReport={recommendationReport}
-      />
-
-      <div className="workspace">
-        <section className="panel intake-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="section-kicker">研究输入</span>
-              <h2>描述你正在面对的问题</h2>
-            </div>
-            <span className="badge">阶段 1</span>
+        <button className="new-project-button" onClick={startNewProject}>
+          <span>＋</span> 新建研究
+        </button>
+        <ProjectHistory
+          projects={projectSummaries}
+          activeProjectId={project?.id ?? null}
+          loading={loading}
+          onOpen={loadWorkspace}
+          onDelete={deleteProject}
+        />
+        <div className="sidebar-footer">
+          <div className="account-line">
+            <span className="status-dot" />
+            <span title={currentUser.email}>{currentUser.email}</span>
           </div>
-
-          <form onSubmit={createProject}>
-            <label>
-              项目名称
-              <input name="name" minLength={2} required placeholder="例如：夜班装配错误研究" />
-            </label>
-            <label>
-              痛点或需求
-              <textarea
-                name="pain_point"
-                minLength={10}
-                required
-                rows={5}
-                placeholder="描述观察到的现象，不必急着给出原因……"
-              />
-            </label>
-            <div className="field-grid">
-              <label>
-                目标人群
-                <input name="population" required placeholder="例如：装配操作员" />
-              </label>
-              <label>
-                使用或工作情境
-                <input name="context" required placeholder="例如：夜间装配工位" />
-              </label>
-            </div>
-            <label>
-              已知约束 <small>每行一项，可选</small>
-              <textarea name="constraints" rows={3} placeholder={"测试不超过 30 分钟\n无法中断生产线"} />
-            </label>
-            <button className="primary-button" disabled={loading} type="submit">
-              {loading ? "工作流运行中…" : "启动问题界定"}
-              <span>→</span>
-            </button>
-          </form>
-        </section>
-
-        <section className="panel result-panel">
-          <div className="panel-heading">
-            <div>
-              <span className="section-kicker">Agent 产物</span>
-              <h2>
-                {recommendationReport
-                  ? "人因结论与建议"
-                  : analysisWorkspace
-                  ? "统计执行与结果"
-                  : datasetRegistry
-                  ? "数据质量与版本"
-                  : preparation
-                  ? "功效分析与数据契约"
-                  : experimentPlan
-                  ? "实验设计方案"
-                  : evidence?.synthesis
-                    ? "证据矩阵与综合"
-                    : resultTitle(project?.stage, evidence?.stage)}
-              </h2>
-            </div>
-            {project && (
-              <span className={`badge ${project.stage}`}>
-                {stageLabel(project.stage)}
-              </span>
+          <div className="sidebar-footer-actions">
+            {currentUser.is_admin && (
+              <button
+                className={showAdmin ? "ghost-button active" : "ghost-button"}
+                onClick={() => setShowAdmin((open) => !open)}
+                title="仅管理员可见：备份并导出全部研究数据"
+              >
+                数据备份
+              </button>
             )}
+            <button className="ghost-button" onClick={logout}>退出登录</button>
           </div>
+        </div>
+      </aside>
 
-          {!project && <EmptyState />}
-
-          {project?.stage === "clarification_required" && (
-            <ClarificationForm
-              questions={project.clarification_questions}
-              answers={answers}
-              loading={loading}
-              onAnswer={(id, value) =>
-                setAnswers((current) => ({ ...current, [id]: value }))
-              }
-              onSubmit={submitClarifications}
-            />
-          )}
-
-          {project?.problem_frame && !editing && !evidence && (
-            <ProblemFrameView
-              frame={project.problem_frame}
-              version={project.problem_frame_version}
-            />
-          )}
-
-          {project?.problem_frame && editing && !evidence && (
-            <ProblemFrameEditor
-              frame={project.problem_frame}
-              loading={loading}
-              onCancel={() => setEditing(false)}
-              onSave={saveEdit}
-            />
-          )}
-
-          {project?.stage === "problem_frame_review" && !editing && !evidence && (
-            <div className="review-controls">
-              <div className="approval-box">
-                <div>
-                  <strong>需要你的专业判断</strong>
-                  <p>可以直接编辑、提交修改意见，或批准当前版本。</p>
-                </div>
-                <button disabled={loading} onClick={approveProblemFrame}>
-                  批准当前版本
-                </button>
+      <main className="content">
+        {showAdmin && currentUser.is_admin && (
+          <section className="admin-drawer" aria-label="管理员工具">
+            <div className="admin-drawer-heading">
+              <div>
+                <strong>管理员工具 · 数据备份与迁移</strong>
+                <p>把全部研究数据（数据库、文献附件、数据集）打包导出，用于备份或迁移服务器。日常研究无需使用。</p>
               </div>
-              <div className="secondary-actions">
-                <button className="secondary-button" onClick={() => setEditing(true)}>
-                  直接编辑
-                </button>
+              <button className="ghost-button" onClick={() => setShowAdmin(false)}>关闭</button>
+            </div>
+            <TaskCenter apiBase={apiBase} accessToken={accessToken} />
+          </section>
+        )}
+
+        {!project ? (
+          <section className="panel intake-panel">
+            <div className="panel-heading">
+              <div>
+                <span className="section-kicker">新建研究</span>
+                <h2>描述你正在面对的问题</h2>
+                <p className="panel-lead">
+                  Agent 会先澄清关键信息，再生成可编辑、可追溯的问题界定。
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={createProject}>
+              <label>
+                项目名称
+                <input name="name" minLength={2} required placeholder="例如：夜班装配错误研究" />
+              </label>
+              <label>
+                痛点或需求
                 <textarea
-                  value={revisionFeedback}
-                  onChange={(event) => setRevisionFeedback(event.target.value)}
-                  rows={2}
-                  placeholder="说明需要修改的方向，例如：进一步考虑操作经验的混杂影响"
+                  name="pain_point"
+                  minLength={10}
+                  required
+                  rows={5}
+                  placeholder="描述观察到的现象，不必急着给出原因……"
                 />
+              </label>
+              <div className="field-grid">
+                <label>
+                  目标人群
+                  <input name="population" required placeholder="例如：装配操作员" />
+                </label>
+                <label>
+                  使用或工作情境
+                  <input name="context" required placeholder="例如：夜间装配工位" />
+                </label>
+              </div>
+              <label>
+                已知约束 <small>每行一项，可选</small>
+                <textarea name="constraints" rows={3} placeholder={"测试不超过 30 分钟\n无法中断生产线"} />
+              </label>
+              <button className="primary-button" disabled={loading} type="submit">
+                {loading ? "工作流运行中…" : "开始问题界定"}
+                <span>→</span>
+              </button>
+            </form>
+          </section>
+        ) : (
+          <>
+            <header className="project-header">
+              <div>
+                <span className="section-kicker">当前研究</span>
+                <h1>{project.intake.name}</h1>
+                <p>
+                  {project.intake.population} · {project.intake.context}
+                </p>
+              </div>
+              <span className={`badge ${project.stage}`}>{stageLabel(project.stage)}</span>
+            </header>
+
+            <WorkflowStrip current={currentStep} active={activeStep} onSelect={selectStep} />
+
+            <section className="panel result-panel">
+              <div className="panel-heading">
+                <div>
+                  <span className="section-kicker">
+                    阶段 {activeStep + 1} / {stageTitles.length}
+                  </span>
+                  <h2>{stageTitles[activeStep]}</h2>
+                </div>
+                {isViewingPast && <span className="badge review-mode">回顾模式</span>}
+              </div>
+
+              {isViewingPast && (
+                <div className="past-notice">
+                  你正在回顾已完成的阶段。已批准的内容不可再修改，
+                  <button onClick={() => selectStep(currentStep)}>回到当前阶段</button>
+                </div>
+              )}
+
+              {activeStep === 0 && (
+                <>
+                  {project.stage === "clarification_required" && (
+                    <ClarificationForm
+                      questions={project.clarification_questions}
+                      answers={answers}
+                      loading={loading}
+                      onAnswer={(id, value) =>
+                        setAnswers((current) => ({ ...current, [id]: value }))
+                      }
+                      onSubmit={submitClarifications}
+                    />
+                  )}
+
+                  {project.problem_frame && !editing && (
+                    <ProblemFrameView
+                      frame={project.problem_frame}
+                      version={project.problem_frame_version}
+                    />
+                  )}
+
+                  {project.problem_frame && editing && (
+                    <ProblemFrameEditor
+                      frame={project.problem_frame}
+                      loading={loading}
+                      onCancel={() => setEditing(false)}
+                      onSave={saveEdit}
+                    />
+                  )}
+
+                  {project.stage === "problem_frame_review" && !editing && (
+                    <div className="review-controls">
+                      <div className="approval-box">
+                        <div>
+                          <strong>需要你的专业判断</strong>
+                          <p>可以直接编辑、提交修改意见，或批准当前版本。</p>
+                        </div>
+                        <button disabled={loading} onClick={approveProblemFrame}>
+                          批准当前版本
+                        </button>
+                      </div>
+                      <div className="secondary-actions">
+                        <button className="secondary-button" onClick={() => setEditing(true)}>
+                          直接编辑
+                        </button>
+                        <textarea
+                          value={revisionFeedback}
+                          onChange={(event) => setRevisionFeedback(event.target.value)}
+                          rows={2}
+                          placeholder="说明需要修改的方向，例如：进一步考虑操作经验的混杂影响"
+                        />
+                        <button
+                          className="secondary-button"
+                          disabled={loading || revisionFeedback.trim().length < 3}
+                          onClick={requestRevision}
+                        >
+                          根据意见重新生成
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {activeStep === 1 && (
+                <>
+                  {!evidence && project.stage === "problem_frame_approved" && (
+                    <div className="success-box evidence-entry">
+                      <span>
+                        问题界定第 {project.problem_frame_version} 版已批准，可以进入文献证据阶段。
+                      </span>
+                      <button disabled={loading} onClick={startEvidenceReview}>
+                        生成文献检索策略
+                      </button>
+                    </div>
+                  )}
+
+                  {evidence?.stage === "search_plan_review" && (
+                    <SearchPlanEditor
+                      plan={evidence.search_plan}
+                      loading={loading}
+                      onApprove={approveSearchPlan}
+                    />
+                  )}
+
+                  {evidence?.stage === "screening" && (
+                    <LiteratureScreening
+                      candidates={evidence.candidates}
+                      documents={evidence.documents}
+                      evidenceItems={evidence.evidence_items}
+                      appraisals={evidence.appraisals}
+                      synthesis={evidence.synthesis}
+                      loading={loading}
+                      onScreen={screenCandidate}
+                      onUpload={uploadEvidenceDocument}
+                      onReview={reviewEvidenceItem}
+                      onAppraise={appraiseEvidenceItem}
+                      onReviewAppraisal={reviewAppraisal}
+                      onGenerateSynthesis={generateSynthesis}
+                      onReviewSynthesis={reviewSynthesis}
+                    />
+                  )}
+
+                  {evidence?.synthesis?.status === "approved" && !experimentPlan && (
+                    <div className="experiment-entry">
+                      <div>
+                        <strong>证据综合已批准</strong>
+                        <p>可以生成带证据引用、功效分析输入和人工审批的实验方案草案。</p>
+                      </div>
+                      <button disabled={loading} onClick={startExperimentPlan}>
+                        生成实验方案
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {activeStep === 2 && (
+                <>
+                  {experimentPlan && evidence?.synthesis && (
+                    <ExperimentPlanEditor
+                      plan={experimentPlan}
+                      matrix={evidence.synthesis.matrix}
+                      loading={loading}
+                      onReview={reviewExperimentPlan}
+                      onRegenerate={startExperimentPlan}
+                    />
+                  )}
+
+                  {experimentPlan?.status === "approved" && (
+                    <StudyPreparationPanel
+                      experimentPlan={experimentPlan}
+                      preparation={preparation}
+                      loading={loading}
+                      onCalculatePower={calculatePower}
+                      onReviewPower={reviewPower}
+                      onGenerateContract={generateDataContract}
+                      onReviewContract={reviewDataContract}
+                      onDownloadTemplate={downloadDataTemplate}
+                    />
+                  )}
+                </>
+              )}
+
+              {activeStep === 3 && (
+                <>
+                  {preparation?.data_contract?.status === "approved" && (
+                    <DatasetPanel
+                      registry={datasetRegistry}
+                      loading={loading}
+                      onUpload={uploadDataset}
+                      onReview={reviewDataset}
+                      onDownload={downloadDatasetSource}
+                    />
+                  )}
+
+                  {datasetRegistry?.active_dataset_id && preparation?.data_contract && (
+                    <AnalysisPanel
+                      workspace={analysisWorkspace}
+                      contract={preparation.data_contract}
+                      loading={loading}
+                      onGenerate={generateAnalysisPlan}
+                      onReviewPlan={reviewAnalysisPlan}
+                      onExecute={executeAnalysis}
+                      onReviewResult={reviewAnalysisResult}
+                    />
+                  )}
+                </>
+              )}
+
+              {activeStep === 4 && (
+                <>
+                  <RecommendationPanel
+                    report={recommendationReport}
+                    loading={loading}
+                    onGenerate={generateRecommendations}
+                    onReview={reviewRecommendations}
+                  />
+
+                  {recommendationReport?.status === "approved" && (
+                    <section className="decision-package">
+                      <div>
+                        <span className="section-kicker">可审计交付物</span>
+                        <h3>导出研究决策包</h3>
+                        <p>包含证据、实验、数据版本、统计结果、人因建议与审计清单。</p>
+                      </div>
+                      <div className="decision-package-actions">
+                        <button disabled={loading} onClick={() => downloadDecisionPackage("docx")}>
+                          DOCX
+                        </button>
+                        <button disabled={loading} onClick={() => downloadDecisionPackage("pdf")}>
+                          PDF
+                        </button>
+                        <button disabled={loading} onClick={() => downloadDecisionPackage("json")}>
+                          JSON
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                </>
+              )}
+
+              <nav className="stage-nav" aria-label="阶段切换">
                 <button
                   className="secondary-button"
-                  disabled={loading || revisionFeedback.trim().length < 3}
-                  onClick={requestRevision}
+                  disabled={activeStep === 0}
+                  onClick={() => selectStep(activeStep - 1)}
                 >
-                  根据意见重新生成
+                  ← 上一阶段：{stageTitles[Math.max(activeStep - 1, 0)]}
                 </button>
-              </div>
-            </div>
-          )}
-
-          {project?.stage === "problem_frame_approved" && !evidence && (
-            <div className="success-box evidence-entry">
-              <span>
-                问题界定第 {project.problem_frame_version} 版已批准，可以进入文献证据阶段。
-              </span>
-              <button disabled={loading} onClick={startEvidenceReview}>
-                生成文献检索策略
-              </button>
-            </div>
-          )}
-
-          {evidence?.stage === "search_plan_review" && (
-            <SearchPlanEditor
-              plan={evidence.search_plan}
-              loading={loading}
-              onApprove={approveSearchPlan}
-            />
-          )}
-
-          {evidence?.stage === "screening" && !experimentPlan && (
-            <LiteratureScreening
-              candidates={evidence.candidates}
-              documents={evidence.documents}
-              evidenceItems={evidence.evidence_items}
-              appraisals={evidence.appraisals}
-              synthesis={evidence.synthesis}
-              loading={loading}
-              onScreen={screenCandidate}
-              onUpload={uploadEvidenceDocument}
-              onReview={reviewEvidenceItem}
-              onAppraise={appraiseEvidenceItem}
-              onReviewAppraisal={reviewAppraisal}
-              onGenerateSynthesis={generateSynthesis}
-              onReviewSynthesis={reviewSynthesis}
-            />
-          )}
-
-          {evidence?.synthesis?.status === "approved" && !experimentPlan && (
-            <div className="experiment-entry">
-              <div>
-                <strong>证据综合已批准</strong>
-                <p>可以生成带证据引用、功效分析输入和人工审批的实验方案草案。</p>
-              </div>
-              <button disabled={loading} onClick={startExperimentPlan}>
-                生成实验方案
-              </button>
-            </div>
-          )}
-
-          {experimentPlan && evidence?.synthesis && (
-            <ExperimentPlanEditor
-              plan={experimentPlan}
-              matrix={evidence.synthesis.matrix}
-              loading={loading}
-              onReview={reviewExperimentPlan}
-              onRegenerate={startExperimentPlan}
-            />
-          )}
-
-          {experimentPlan?.status === "approved" && (
-            <StudyPreparationPanel
-              experimentPlan={experimentPlan}
-              preparation={preparation}
-              loading={loading}
-              onCalculatePower={calculatePower}
-              onReviewPower={reviewPower}
-              onGenerateContract={generateDataContract}
-              onReviewContract={reviewDataContract}
-              onDownloadTemplate={downloadDataTemplate}
-            />
-          )}
-
-          {preparation?.data_contract?.status === "approved" && (
-            <DatasetPanel
-              registry={datasetRegistry}
-              loading={loading}
-              onUpload={uploadDataset}
-              onReview={reviewDataset}
-              onDownload={downloadDatasetSource}
-            />
-          )}
-
-          {datasetRegistry?.active_dataset_id && preparation?.data_contract && (
-            <AnalysisPanel
-              workspace={analysisWorkspace}
-              contract={preparation.data_contract}
-              loading={loading}
-              onGenerate={generateAnalysisPlan}
-              onReviewPlan={reviewAnalysisPlan}
-              onExecute={executeAnalysis}
-              onReviewResult={reviewAnalysisResult}
-            />
-          )}
-
-          {(recommendationReport || analysisWorkspace?.result?.status === "approved") && (
-            <RecommendationPanel
-              report={recommendationReport}
-              loading={loading}
-              onGenerate={generateRecommendations}
-              onReview={reviewRecommendations}
-            />
-          )}
-
-          {recommendationReport?.status === "approved" && (
-            <section className="decision-package">
-              <div>
-                <span className="section-kicker">可审计交付物</span>
-                <h3>导出研究决策包</h3>
-                <p>包含证据、实验、数据版本、统计结果、人因建议与审计清单。</p>
-              </div>
-              <div className="decision-package-actions">
-                <button disabled={loading} onClick={() => downloadDecisionPackage("docx")}>
-                  DOCX
+                <button
+                  className="secondary-button"
+                  disabled={activeStep >= currentStep}
+                  onClick={() => selectStep(activeStep + 1)}
+                >
+                  下一阶段：{stageTitles[Math.min(activeStep + 1, stageTitles.length - 1)]} →
                 </button>
-                <button disabled={loading} onClick={() => downloadDecisionPackage("pdf")}>
-                  PDF
-                </button>
-                <button disabled={loading} onClick={() => downloadDecisionPackage("json")}>
-                  JSON
-                </button>
-              </div>
+              </nav>
             </section>
-          )}
+          </>
+        )}
 
-          {error && (
-            <div className="error-box">
-              <span>{error}</span>
-              {revisionConflict && project && (
-                <button onClick={() => loadWorkspace(project.id)}>
-                  重新加载最新项目
-                </button>
-              )}
-            </div>
-          )}
-        </section>
-      </div>
-    </main>
+        {error && (
+          <div className="error-box">
+            <span>{error}</span>
+            {revisionConflict && project && (
+              <button onClick={() => loadWorkspace(project.id)}>重新加载最新项目</button>
+            )}
+          </div>
+        )}
+      </main>
+    </div>
   );
 }
 
@@ -1784,89 +1907,95 @@ function AuthGate({
   );
 }
 
+const stageTitles = ["问题界定", "文献证据", "实验设计", "数据分析", "人因建议"];
+
 function ProjectHistory({
   projects,
   activeProjectId,
   loading,
   onOpen,
+  onDelete,
 }: {
   projects: ProjectSummary[];
   activeProjectId: string | null;
   loading: boolean;
   onOpen: (projectId: string) => Promise<void>;
+  onDelete: (project: ProjectSummary) => Promise<void>;
 }) {
-  if (projects.length === 0) return null;
   return (
     <section className="project-history" aria-label="历史研究项目">
       <div className="project-history-heading">
-        <div>
-          <span className="section-kicker">持续工作区</span>
-          <h2>继续历史项目</h2>
-        </div>
-        <span>{projects.length} 个项目</span>
+        <span>我的研究</span>
+        <small>{projects.length}</small>
       </div>
-      <div className="project-history-list">
-        {projects.map((item) => (
-          <article
-            className={item.id === activeProjectId ? "project-card active" : "project-card"}
-            key={item.id}
-          >
-            <div className="project-card-heading">
-              <strong>{item.name}</strong>
-              <span>{item.current_step}</span>
-            </div>
-            <div className="project-progress" aria-label={`完成度 ${item.completion_percent}%`}>
-              <span style={{ width: `${item.completion_percent}%` }} />
-            </div>
-            <div className="project-card-meta">
-              <small>{new Date(item.updated_at).toLocaleString("zh-CN")}</small>
-              <button
-                disabled={loading || item.id === activeProjectId}
-                onClick={() => onOpen(item.id)}
-              >
-                {item.id === activeProjectId ? "已打开" : "继续研究"}
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+      {projects.length === 0 ? (
+        <p className="project-history-empty">还没有项目。创建第一个研究，之后可随时回到这里继续。</p>
+      ) : (
+        <ul className="project-history-list">
+          {projects.map((item) => {
+            const active = item.id === activeProjectId;
+            return (
+              <li className={active ? "project-card active" : "project-card"} key={item.id}>
+                <button
+                  className="project-open"
+                  disabled={loading || active}
+                  onClick={() => onOpen(item.id)}
+                  aria-current={active ? "true" : undefined}
+                >
+                  <strong>{item.name}</strong>
+                  <span className="project-step">{item.current_step}</span>
+                  <span className="project-progress" aria-label={`完成度 ${item.completion_percent}%`}>
+                    <span style={{ width: `${item.completion_percent}%` }} />
+                  </span>
+                  <small>{new Date(item.updated_at).toLocaleString("zh-CN")}</small>
+                </button>
+                <button
+                  className="project-delete"
+                  disabled={loading}
+                  onClick={() => onDelete(item)}
+                  aria-label={`删除项目 ${item.name}`}
+                  title="删除项目"
+                >
+                  删除
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
 
 function WorkflowStrip({
-  stage,
-  evidence,
-  experimentPlan,
-  datasetRegistry,
-  recommendationReport,
+  current,
+  active,
+  onSelect,
 }: {
-  stage: ProjectStage;
-  evidence: EvidenceReview | null;
-  experimentPlan: ExperimentPlan | null;
-  datasetRegistry: DatasetRegistry | null;
-  recommendationReport: RecommendationReport | null;
+  current: number;
+  active: number;
+  onSelect: (index: number) => void;
 }) {
-  const current = recommendationReport
-    ? 4
-    : datasetRegistry
-    ? 3
-    : experimentPlan
-    ? 2
-    : evidence || stage === "problem_frame_approved"
-      ? 1
-      : 0;
   return (
-    <section className="workflow-strip" aria-label="研究工作流">
-      {["问题界定", "文献证据", "实验设计", "数据分析", "人因建议"].map(
-        (label, index) => (
-          <div className={index === current ? "workflow-step active" : "workflow-step"} key={label}>
-            <span>{String(index + 1).padStart(2, "0")}</span>
+    <nav className="workflow-strip" aria-label="研究工作流">
+      {stageTitles.map((label, index) => {
+        const reachable = index <= current;
+        const state =
+          index === active ? "active" : index < current ? "done" : reachable ? "current" : "locked";
+        return (
+          <button
+            className={`workflow-step ${state}`}
+            disabled={!reachable}
+            key={label}
+            onClick={() => onSelect(index)}
+            aria-current={index === active ? "step" : undefined}
+          >
+            <span>{index < current ? "✓" : String(index + 1).padStart(2, "0")}</span>
             {label}
-          </div>
-        ),
-      )}
-    </section>
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -1908,16 +2037,6 @@ function ClarificationForm({
         <span>→</span>
       </button>
     </form>
-  );
-}
-
-function EmptyState() {
-  return (
-    <div className="empty-state">
-      <div className="empty-symbol">⌁</div>
-      <h3>等待研究输入</h3>
-      <p>Agent 会先提出澄清问题，再生成研究问题、候选构念、指标和不确定性。</p>
-    </div>
   );
 }
 
@@ -4783,12 +4902,6 @@ function ArtifactList({
       </div>
     </div>
   );
-}
-
-function resultTitle(stage?: ProjectStage, evidenceStage?: EvidenceReview["stage"]) {
-  if (evidenceStage === "search_plan_review") return "文献检索策略";
-  if (evidenceStage === "screening") return "候选文献筛选";
-  return stage === "clarification_required" ? "补充关键信息" : "问题界定草案";
 }
 
 function stageLabel(stage: ProjectStage) {

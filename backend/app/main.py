@@ -233,6 +233,7 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         dataset_workflow,
         analysis_workflow,
         recommendation_workflow,
+        project_purger=persistence.project_purger,
     )
     revision_workflow = ProjectRevisionWorkflow(workspace_workflow)
     revision_http = ProjectRevisionHttp(
