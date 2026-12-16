@@ -1765,3 +1765,16 @@ body { background: var(--paper); }
   .app-shell .workflow-strip { grid-template-columns: repeat(2, 1fr); }
   .project-header { align-items: flex-start; flex-direction: column; }
 }
+
+/* ===== P0 UX fixes ===== */
+.floating-error {
+  position: sticky;
+  top: 12px;
+  z-index: 20;
+  margin: 0 0 16px;
+  box-shadow: 0 8px 24px rgba(140, 40, 40, 0.15);
+}
+.error-actions { display: flex; gap: 8px; }
+@media (hover: none) {
+  .project-delete { opacity: 1; }
+}

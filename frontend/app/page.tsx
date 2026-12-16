@@ -601,6 +601,7 @@ export default function Home() {
   const [revisionConflict, setRevisionConflict] = useState(false);
   const [viewStage, setViewStage] = useState<number | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const workspaceRevision = useRef<string | null>(null);
 
   async function refreshApiHealth() {
@@ -848,7 +849,7 @@ export default function Home() {
 
   async function downloadDecisionPackage(format: "docx" | "pdf" | "json") {
     if (!project) return;
-    setLoading(true);
+    setExporting(true);
     setError(null);
     try {
       const response = await authorizedFetch(
@@ -868,7 +869,7 @@ export default function Home() {
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "发生未知错误");
     } finally {
-      setLoading(false);
+      setExporting(false);
     }
   }
 
@@ -1474,6 +1475,17 @@ export default function Home() {
       </aside>
 
       <main className="content">
+        {error && (
+          <div className="error-box floating-error" role="alert">
+            <span>{error}</span>
+            <div className="error-actions">
+              {revisionConflict && project && (
+                <button onClick={() => loadWorkspace(project.id)}>重新加载最新项目</button>
+              )}
+              <button onClick={() => setError(null)} aria-label="关闭提示">关闭</button>
+            </div>
+          </div>
+        )}
         {showAdmin && currentUser.is_admin && (
           <section className="admin-drawer" aria-label="管理员工具">
             <div className="admin-drawer-heading">
@@ -1754,13 +1766,13 @@ export default function Home() {
                         <p>包含证据、实验、数据版本、统计结果、人因建议与审计清单。</p>
                       </div>
                       <div className="decision-package-actions">
-                        <button disabled={loading} onClick={() => downloadDecisionPackage("docx")}>
-                          DOCX
+                        <button disabled={exporting} onClick={() => downloadDecisionPackage("docx")}>
+                          {exporting ? "导出中…" : "DOCX"}
                         </button>
-                        <button disabled={loading} onClick={() => downloadDecisionPackage("pdf")}>
+                        <button disabled={exporting} onClick={() => downloadDecisionPackage("pdf")}>
                           PDF
                         </button>
-                        <button disabled={loading} onClick={() => downloadDecisionPackage("json")}>
+                        <button disabled={exporting} onClick={() => downloadDecisionPackage("json")}>
                           JSON
                         </button>
                       </div>
@@ -1789,14 +1801,6 @@ export default function Home() {
           </>
         )}
 
-        {error && (
-          <div className="error-box">
-            <span>{error}</span>
-            {revisionConflict && project && (
-              <button onClick={() => loadWorkspace(project.id)}>重新加载最新项目</button>
-            )}
-          </div>
-        )}
       </main>
     </div>
   );
@@ -2357,8 +2361,20 @@ function LiteratureScreening({
           </button>
         </div>
       )}
+      {synthesis?.status === "needs_revision" && (
+        <div className="synthesis-entry">
+          <div>
+            <strong>综合已标记为需修订</strong>
+            <p>可调整证据或评价后，重新生成矩阵与叙述性综合。</p>
+          </div>
+          <button disabled={loading} onClick={onGenerateSynthesis}>
+            重新生成综合
+          </button>
+        </div>
+      )}
       {synthesis && (
         <EvidenceSynthesisEditor
+          key={synthesis.id}
           synthesis={synthesis}
           loading={loading}
           onReview={onReviewSynthesis}
@@ -2625,7 +2641,7 @@ function EvidenceItemEditor({
       </label>
       <div className="evidence-review-actions">
         <button
-          disabled={loading || note.trim().length < 3}
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
           onClick={() => onReview(item.id, content, "needs_revision", note)}
         >
           标记需修订
@@ -2757,7 +2773,7 @@ function EvidenceAppraisalEditor({
       </label>
       <div className="evidence-review-actions">
         <button
-          disabled={loading || note.trim().length < 3}
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
           onClick={() => onReview(appraisal.id, content, "needs_revision", note)}
         >
           标记需修订
@@ -2969,7 +2985,7 @@ function EvidenceSynthesisEditor({
       </label>
       <div className="evidence-review-actions">
         <button
-          disabled={loading || note.trim().length < 3}
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
           onClick={() => onReview(content, "needs_revision", note)}
         >
           标记需修订
@@ -3611,7 +3627,7 @@ function ExperimentPlanEditor({
       </label>
       <div className="evidence-review-actions">
         <button
-          disabled={loading || note.trim().length < 3}
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
           onClick={() => onReview(content, "needs_revision", note)}
         >
           标记需修订
@@ -4010,7 +4026,7 @@ function PowerAnalysisResult({
         <textarea rows={2} value={note} onChange={(event) => onNote(event.target.value)} />
       </label>
       <div className="evidence-review-actions">
-        <button disabled={loading || note.trim().length < 3} onClick={() => onReview("needs_revision", note)}>
+        <button title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3} onClick={() => onReview("needs_revision", note)}>
           标记需修订
         </button>
         <button className="approve-evidence" disabled={loading || analysis.status === "stale"} onClick={() => onReview("approved", note)}>
@@ -4163,7 +4179,7 @@ function DataContractEditor({
         {contract.status === "approved" && (
           <button className="download-template" disabled={loading} onClick={onDownload}>下载 CSV 模板</button>
         )}
-        <button disabled={loading || note.trim().length < 3} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
+        <button title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
         <button className="approve-evidence" disabled={loading || contract.status === "stale"} onClick={() => onReview(content, "approved", note)}>批准数据契约</button>
       </div>
     </div>
@@ -4348,7 +4364,7 @@ function DatasetVersionCard({
       <div className="dataset-actions">
         <button onClick={() => onDownload(dataset)} disabled={loading}>下载原始数据</button>
         <button
-          disabled={loading || note.trim().length < 3 || dataset.status === "stale"}
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3 || dataset.status === "stale"}
           onClick={() => onReview(dataset.id, "needs_revision", note)}
         >
           标记需修订
@@ -4404,8 +4420,12 @@ function AnalysisPanel({
           <h3>分析计划与统计结果</h3>
           <p>统计数值由版本化代码计算；计划和结果分别需要人工复核。</p>
         </div>
-        {!workspace?.plan && (
-          <button disabled={loading} onClick={onGenerate}>生成分析计划</button>
+        {(!workspace?.plan
+          || workspace.plan.status === "stale"
+          || workspace.plan.status === "needs_revision") && (
+          <button disabled={loading} onClick={onGenerate}>
+            {workspace?.plan ? "重新生成分析计划" : "生成分析计划"}
+          </button>
         )}
       </div>
       {!workspace?.plan && (
@@ -4579,7 +4599,7 @@ function AnalysisPlanEditor({
         <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <div className="analysis-actions">
-        <button disabled={loading || note.trim().length < 3 || plan.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
+        <button title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3 || plan.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
         <button className="approve-analysis" disabled={loading || plan.status === "stale"} onClick={() => onReview(content, "approved", note)}>批准分析计划</button>
         {plan.status === "approved" && <button className="run-analysis" disabled={loading} onClick={onExecute}>运行确定性分析</button>}
       </div>
@@ -4651,7 +4671,7 @@ function AnalysisResultPanel({
         <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <div className="analysis-actions">
-        <button disabled={loading || note.trim().length < 3 || result.status === "stale"} onClick={() => onReview("needs_revision", note)}>标记需修订</button>
+        <button title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3 || result.status === "stale"} onClick={() => onReview("needs_revision", note)}>标记需修订</button>
         <button className="approve-analysis" disabled={loading || result.status === "stale"} onClick={() => onReview("approved", note)}>批准统计结果</button>
       </div>
     </div>
@@ -4700,7 +4720,11 @@ function RecommendationPanel({
           <h3>人因结论与行动建议</h3>
           <p>将证据和统计结果转化为可回退、可监测、可审核的改进措施。</p>
         </div>
-        {!report && <button disabled={loading} onClick={onGenerate}>生成人因建议</button>}
+        {(!report || report.status === "stale" || report.status === "needs_revision") && (
+          <button disabled={loading} onClick={onGenerate}>
+            {report ? "重新生成人因建议" : "生成人因建议"}
+          </button>
+        )}
       </div>
       {!report && (
         <div className="dataset-empty">
@@ -4852,7 +4876,7 @@ function RecommendationReportEditor({
         <textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <div className="analysis-actions">
-        <button disabled={loading || note.trim().length < 3 || report.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
+        <button title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3 || report.status === "stale"} onClick={() => onReview(content, "needs_revision", note)}>标记需修订</button>
         <button className="approve-analysis" disabled={loading || report.status === "stale"} onClick={() => onReview(content, "approved", note)}>批准人因建议</button>
       </div>
     </div>

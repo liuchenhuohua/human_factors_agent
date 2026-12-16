@@ -275,6 +275,20 @@ def test_evidence_workflow_plans_searches_and_screens(
         project.id,
         EvidenceSynthesisReviewRequest(
             content=synthesis_content,
+            status=ReviewStatus.NEEDS_REVISION,
+            note="先标记需修订，验证可以重新生成综合",
+        ),
+    )
+    revised_id = review.synthesis.id
+    review = workflow.generate_synthesis(project.id)
+    assert review.synthesis.id != revised_id
+    assert review.synthesis.status is ReviewStatus.PENDING_REVIEW
+    pending_id = review.synthesis.id
+    assert workflow.generate_synthesis(project.id).synthesis.id == pending_id
+    review = workflow.review_synthesis(
+        project.id,
+        EvidenceSynthesisReviewRequest(
+            content=synthesis_content,
             status=ReviewStatus.APPROVED,
             note="已核对矩阵、证据缺口与适用范围",
         ),

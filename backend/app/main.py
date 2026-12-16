@@ -47,6 +47,7 @@ from app.checkpoint_runtime import build_checkpoint_runtime
 from app.config import Settings, settings
 from app.domain.ports import ProblemFramer
 from app.persistence import build_persistence
+from app.workflows.project_cleanup import ProjectResourceCleaner
 from app.storage_runtime import build_object_storage_runtime
 from app.transport.evidence_http import create_evidence_router
 from app.transport.dataset_http import create_dataset_router
@@ -234,6 +235,11 @@ def create_app(app_settings: Settings = settings) -> FastAPI:
         analysis_workflow,
         recommendation_workflow,
         project_purger=persistence.project_purger,
+        project_resources=ProjectResourceCleaner(
+            storage_runtime.documents,
+            storage_runtime.datasets,
+            checkpointer,
+        ),
     )
     revision_workflow = ProjectRevisionWorkflow(workspace_workflow)
     revision_http = ProjectRevisionHttp(

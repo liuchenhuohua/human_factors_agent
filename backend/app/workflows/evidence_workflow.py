@@ -14,6 +14,7 @@ from app.domain.evidence import (
     EvidenceSynthesisReviewRequest,
     LiteratureCandidate,
     ParsedDocument,
+    ReviewStatus,
     ScreeningRequest,
     SearchPlan,
     SearchPlanContent,
@@ -220,7 +221,8 @@ class EvidenceWorkflow:
     def generate_synthesis(self, project_id: UUID) -> EvidenceReview:
         project = self._require_approved_project(project_id)
         review = self._require_review(project_id)
-        if review.synthesis is not None:
+        existing = review.synthesis
+        if existing is not None and existing.status is not ReviewStatus.NEEDS_REVISION:
             return review
         synthesis = self._evidence_synthesizer.synthesize(project, review)
         review = review.with_synthesis(synthesis)
