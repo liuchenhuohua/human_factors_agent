@@ -287,6 +287,8 @@ class ScreeningRequest(BaseModel):
 class EvidenceReview(BaseModel):
     id: UUID = Field(default_factory=uuid4)
     project_id: UUID
+    source_problem_frame_hash: str | None = None
+    stale: bool = False
     stage: EvidenceStage = EvidenceStage.SEARCH_PLAN_REVIEW
     search_plan: SearchPlan
     candidates: list[LiteratureCandidate] = Field(default_factory=list)
@@ -297,7 +299,12 @@ class EvidenceReview(BaseModel):
     created_at: datetime = Field(default_factory=utc_now)
     updated_at: datetime = Field(default_factory=utc_now)
 
-    def with_search_plan(self, content: SearchPlanContent) -> "EvidenceReview":
+    def with_search_plan(
+        self,
+        content: SearchPlanContent,
+        *,
+        source_problem_frame_hash: str | None = None,
+    ) -> "EvidenceReview":
         plan = SearchPlan(
             **content.model_dump(),
             generation=GenerationMetadata(
@@ -306,7 +313,55 @@ class EvidenceReview(BaseModel):
                 prompt_version="manual-edit",
             ),
         )
-        return self.model_copy(update={"search_plan": plan, "updated_at": utc_now()})
+        updates: dict[str, object] = {
+            "search_plan": plan,
+            "stale": False,
+            "updated_at": utc_now(),
+        }
+        if source_problem_frame_hash is not None:
+            updates["source_problem_frame_hash"] = source_problem_frame_hash
+        return self.model_copy(update=updates)
+
+    def with_regenerated_search_plan(
+        self,
+        plan: SearchPlan,
+        *,
+        source_problem_frame_hash: str,
+    ) -> "EvidenceReview":
+        return self.model_copy(
+            update={
+                "search_plan": plan,
+                "source_problem_frame_hash": source_problem_frame_hash,
+                "stale": False,
+                "stage": EvidenceStage.SEARCH_PLAN_REVIEW,
+                "updated_at": utc_now(),
+            }
+        )
+
+    def confirm_search_plan(self, source_problem_frame_hash: str) -> "EvidenceReview":
+        return self.model_copy(
+            update={
+                "source_problem_frame_hash": source_problem_frame_hash,
+                "stale": False,
+                "updated_at": utc_now(),
+            }
+        )
+
+    def reopen_search_plan(self) -> "EvidenceReview":
+        return self.model_copy(
+            update={
+                "stage": EvidenceStage.SEARCH_PLAN_REVIEW,
+                "updated_at": utc_now(),
+            }
+        )
+
+    def mark_stale(self) -> "EvidenceReview":
+        return self.model_copy(
+            update={
+                "stale": True,
+                "updated_at": utc_now(),
+            }
+        )
 
     def with_candidates(
         self, candidates: list[LiteratureCandidate]
@@ -315,6 +370,40 @@ class EvidenceReview(BaseModel):
             update={
                 "candidates": candidates,
                 "stage": EvidenceStage.SCREENING,
+                "stale": False,
+                "updated_at": utc_now(),
+            }
+        )
+
+    def merge_candidates(
+        self, new_candidates: list[LiteratureCandidate]
+    ) -> "EvidenceReview":
+        seen_dois = {
+            item.doi.strip().lower()
+            for item in self.candidates
+            if item.doi and item.doi.strip()
+        }
+        seen_titles = {
+            " ".join(item.title.lower().split())
+            for item in self.candidates
+            if item.title.strip()
+        }
+        merged = list(self.candidates)
+        for candidate in new_candidates:
+            doi = candidate.doi.strip().lower() if candidate.doi else ""
+            title = " ".join(candidate.title.lower().split())
+            if (doi and doi in seen_dois) or (title and title in seen_titles):
+                continue
+            if doi:
+                seen_dois.add(doi)
+            if title:
+                seen_titles.add(title)
+            merged.append(candidate)
+        return self.model_copy(
+            update={
+                "candidates": merged,
+                "stage": EvidenceStage.SCREENING,
+                "stale": False,
                 "updated_at": utc_now(),
             }
         )
@@ -496,6 +585,10 @@ class EvidenceReview(BaseModel):
     ) -> "EvidenceReview":
         if self.synthesis is None:
             raise KeyError("Evidence synthesis not found")
+        if self.stale and request.status is ReviewStatus.APPROVED:
+            raise ValueError(
+                "Evidence review is stale; update or confirm the search plan first"
+            )
         self._validate_synthesis_content(request.content)
         synthesis = EvidenceSynthesis(
             **request.content.model_dump(),

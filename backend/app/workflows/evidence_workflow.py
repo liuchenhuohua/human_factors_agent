@@ -1,3 +1,4 @@
+import hashlib
 from typing import Any, TypedDict
 from uuid import UUID
 
@@ -31,7 +32,7 @@ from app.domain.evidence_ports import (
     PdfTextExtractor,
 )
 from app.domain.ports import ProjectStore
-from app.domain.project import Project, ProjectStage
+from app.domain.project import ProblemFrameContent, Project, ProjectStage
 
 
 class EvidenceGraphState(TypedDict, total=False):
@@ -83,10 +84,14 @@ class EvidenceWorkflow:
     def start(self, project_id: UUID) -> EvidenceReview:
         existing = self._evidence_store.get_by_project(project_id)
         if existing is not None:
-            return existing
+            return self.get(project_id) or existing
         project = self._require_approved_project(project_id)
         search_plan = self._planner.plan(project)
-        review = EvidenceReview(project_id=project_id, search_plan=search_plan)
+        review = EvidenceReview(
+            project_id=project_id,
+            source_problem_frame_hash=self._problem_frame_hash(project),
+            search_plan=search_plan,
+        )
         self._evidence_store.save(review)
         self._graph.invoke(
             {
@@ -100,15 +105,67 @@ class EvidenceWorkflow:
     def approve_search_plan(
         self, project_id: UUID, content: SearchPlanContent
     ) -> EvidenceReview:
-        self._require_review(project_id)
+        project = self._require_approved_project(project_id)
+        review = self._require_review(project_id)
         normalized = SearchPlanContent.model_validate(
             content.model_dump(include=set(SearchPlanContent.model_fields))
         )
+        frame_hash = self._problem_frame_hash(project)
+        if review.candidates or review.documents or review.evidence_items:
+            # Re-search from screening or stale state: merge new unique candidates
+            # while keeping all existing screening decisions, PDFs and evidence.
+            review = review.with_search_plan(
+                normalized,
+                source_problem_frame_hash=frame_hash,
+            )
+            candidates = self._search.search(review.search_plan)
+            review = review.merge_candidates(candidates)
+            self._evidence_store.save(review)
+            return review
+        state = self._graph.get_state(self._config(project_id))
+        if not state.next:
+            self._graph.update_state(
+                self._config(project_id),
+                {
+                    "project_id": str(project_id),
+                    "search_plan": review.search_plan.model_dump(mode="json"),
+                },
+                as_node=START,
+            )
+        review = review.with_search_plan(
+            normalized,
+            source_problem_frame_hash=frame_hash,
+        )
+        self._evidence_store.save(review)
         self._graph.invoke(
             Command(resume={"search_plan": normalized.model_dump(mode="json")}),
             config=self._config(project_id),
         )
         return self._require_review(project_id)
+
+    def reopen_search_plan(self, project_id: UUID) -> EvidenceReview:
+        review = self._require_review(project_id).reopen_search_plan()
+        self._evidence_store.save(review)
+        return review
+
+    def regenerate_search_plan(self, project_id: UUID) -> EvidenceReview:
+        project = self._require_approved_project(project_id)
+        review = self._require_review(project_id)
+        plan = self._planner.plan(project)
+        updated = review.with_regenerated_search_plan(
+            plan,
+            source_problem_frame_hash=self._problem_frame_hash(project),
+        )
+        self._evidence_store.save(updated)
+        return updated
+
+    def confirm_search_plan(self, project_id: UUID) -> EvidenceReview:
+        project = self._require_approved_project(project_id)
+        review = self._require_review(project_id).confirm_search_plan(
+            self._problem_frame_hash(project)
+        )
+        self._evidence_store.save(review)
+        return review
 
     def screen_candidate(
         self,
@@ -239,7 +296,24 @@ class EvidenceWorkflow:
         return review
 
     def get(self, project_id: UUID) -> EvidenceReview | None:
-        return self._evidence_store.get_by_project(project_id)
+        review = self._evidence_store.get_by_project(project_id)
+        if review is None:
+            return None
+        project = self._project_store.get(project_id)
+        if project is None:
+            return review
+        frame_current = (
+            project.stage is ProjectStage.PROBLEM_FRAME_APPROVED
+            and project.problem_frame is not None
+            and (
+                review.source_problem_frame_hash is None
+                or review.source_problem_frame_hash == self._problem_frame_hash(project)
+            )
+        )
+        if not frame_current and not review.stale:
+            review = review.mark_stale()
+            self._evidence_store.save(review)
+        return review
 
     def _review_search_plan(self, state: EvidenceGraphState) -> EvidenceGraphState:
         submission = interrupt(
@@ -261,9 +335,9 @@ class EvidenceWorkflow:
         project_id = UUID(state["project_id"])
         review = self._require_review(project_id)
         candidates = self._search.search(review.search_plan)
-        review = review.with_candidates(candidates)
+        review = review.merge_candidates(candidates)
         self._evidence_store.save(review)
-        return {"candidate_count": len(candidates)}
+        return {"candidate_count": len(review.candidates)}
 
     def _await_screening(self, state: EvidenceGraphState) -> EvidenceGraphState:
         interrupt(
@@ -321,6 +395,15 @@ class EvidenceWorkflow:
                 raise DocumentValidationError(
                     f"Source excerpt could not be verified on page {excerpt.page_number}"
                 )
+
+    @staticmethod
+    def _problem_frame_hash(project: Project) -> str:
+        if project.problem_frame is None:
+            raise ValueError("Project does not have a problem frame")
+        content = ProblemFrameContent.model_validate(
+            project.problem_frame.model_dump(include=set(ProblemFrameContent.model_fields))
+        )
+        return hashlib.sha256(content.model_dump_json().encode("utf-8")).hexdigest()
 
     @staticmethod
     def _config(project_id: UUID) -> dict[str, dict[str, str]]:

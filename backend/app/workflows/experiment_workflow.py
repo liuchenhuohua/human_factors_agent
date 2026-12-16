@@ -47,10 +47,15 @@ class ExperimentWorkflow:
         plan = self._experiment_store.get_by_project(project_id)
         if plan is None:
             return None
+        project = self._project_store.get(project_id)
         review = self._evidence_store.get_by_project(project_id)
         synthesis = review.synthesis if review else None
         if (
-            synthesis is None
+            project is None
+            or project.stage is not ProjectStage.PROBLEM_FRAME_APPROVED
+            or review is None
+            or review.stale
+            or synthesis is None
             or synthesis.status is not ReviewStatus.APPROVED
             or synthesis.id != plan.source_synthesis_id
             or self._synthesis_hash(synthesis) != plan.source_synthesis_hash
@@ -89,8 +94,8 @@ class ExperimentWorkflow:
         if project.stage is not ProjectStage.PROBLEM_FRAME_APPROVED:
             raise ValueError("Problem frame must be approved before experiment design")
         review = self._evidence_store.get_by_project(project_id)
-        if review is None or review.synthesis is None:
-            raise ValueError("An approved evidence synthesis is required")
+        if review is None or review.stale or review.synthesis is None:
+            raise ValueError("An approved, up-to-date evidence synthesis is required")
         if review.synthesis.status is not ReviewStatus.APPROVED:
             raise ValueError("Evidence synthesis must be approved before experiment design")
         return project, review.synthesis

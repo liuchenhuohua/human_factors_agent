@@ -103,6 +103,12 @@ def create_router(
         require_stage(project, ProjectStage.PROBLEM_FRAME_REVIEW)
         return workflow.approve_problem_frame(project_id)
 
+    @router.post("/projects/{project_id}/problem-frame/reopen", response_model=Project)
+    def reopen_problem_frame(project_id: UUID) -> Project:
+        project = require_project(workflow, project_id)
+        require_stage(project, ProjectStage.PROBLEM_FRAME_APPROVED)
+        return workflow.reopen_problem_frame(project_id)
+
     return router
 
 

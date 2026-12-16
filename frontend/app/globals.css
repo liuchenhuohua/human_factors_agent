@@ -1778,3 +1778,23 @@ body { background: var(--paper); }
 @media (hover: none) {
   .project-delete { opacity: 1; }
 }
+
+.reopen-banner,
+.stale-recovery-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f8faf8;
+  padding: 14px 16px;
+}
+.reopen-banner p,
+.stale-recovery-banner p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+.reopen-banner .secondary-button { width: auto; white-space: nowrap; }
+.stale-recovery-banner { border-color: #e6c99a; background: #fff8eb; }
+.stale-recovery-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.stale-recovery-actions button { white-space: nowrap; }
+.screening-research-button { margin-left: auto; width: auto; padding: 6px 12px; font-size: 12px; }

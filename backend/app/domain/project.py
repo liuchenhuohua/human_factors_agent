@@ -87,6 +87,7 @@ class ReviewAction(StrEnum):
     EDITED = "edited"
     REVISION_REQUESTED = "revision_requested"
     APPROVED = "approved"
+    REOPENED = "reopened"
 
 
 class ReviewEvent(BaseModel):
@@ -200,6 +201,22 @@ class Project(BaseModel):
         return self.model_copy(
             update={
                 "stage": ProjectStage.PROBLEM_FRAME_APPROVED,
+                "review_history": [*self.review_history, event],
+                "updated_at": utc_now(),
+            }
+        )
+
+    def reopen_problem_frame(self, note: str | None = None) -> "Project":
+        if self.stage is not ProjectStage.PROBLEM_FRAME_APPROVED or self.problem_frame is None:
+            raise ValueError("Only an approved problem frame can be reopened")
+        event = ReviewEvent(
+            action=ReviewAction.REOPENED,
+            problem_frame_version=self.problem_frame_version,
+            note=note.strip() if note and note.strip() else None,
+        )
+        return self.model_copy(
+            update={
+                "stage": ProjectStage.PROBLEM_FRAME_REVIEW,
                 "review_history": [*self.review_history, event],
                 "updated_at": utc_now(),
             }

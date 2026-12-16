@@ -198,6 +198,7 @@ type EvidenceSynthesis = EvidenceSynthesisContent & {
 type EvidenceReview = {
   id: string;
   project_id: string;
+  stale?: boolean;
   stage: "search_plan_review" | "screening";
   search_plan: SearchPlan;
   candidates: LiteratureCandidate[];
@@ -930,9 +931,23 @@ export default function Home() {
 
   async function approveProblemFrame() {
     if (!project) return;
-    await requestProject(`/api/projects/${project.id}/problem-frame/approve`, {
-      method: "POST",
-    });
+    const updated = await requestProject(
+      `/api/projects/${project.id}/problem-frame/approve`,
+      { method: "POST" },
+    );
+    if (updated) await loadWorkspace(updated.id);
+  }
+
+  async function reopenProblemFrame() {
+    if (!project) return;
+    const updated = await requestProject(
+      `/api/projects/${project.id}/problem-frame/reopen`,
+      { method: "POST" },
+    );
+    if (updated) {
+      await loadWorkspace(updated.id);
+      setViewStage(0);
+    }
   }
 
   async function requestRevision() {
@@ -993,6 +1008,29 @@ export default function Home() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(content),
     });
+  }
+
+  async function reopenSearchPlan() {
+    if (!project) return;
+    await requestEvidence(`/api/projects/${project.id}/evidence/search-plan/reopen`, {
+      method: "POST",
+    });
+  }
+
+  async function regenerateSearchPlan() {
+    if (!project) return;
+    await requestEvidence(`/api/projects/${project.id}/evidence/search-plan/regenerate`, {
+      method: "POST",
+    });
+  }
+
+  async function confirmSearchPlan() {
+    if (!project) return;
+    const updated = await requestEvidence(
+      `/api/projects/${project.id}/evidence/search-plan/confirm`,
+      { method: "POST" },
+    );
+    if (updated) await loadWorkspace(project.id);
   }
 
   async function screenCandidate(
@@ -1574,7 +1612,7 @@ export default function Home() {
 
               {isViewingPast && (
                 <div className="past-notice">
-                  你正在回顾已完成的阶段。已批准的内容不可再修改，
+                  你正在回顾已完成的阶段，
                   <button onClick={() => selectStep(currentStep)}>回到当前阶段</button>
                 </div>
               )}
@@ -1640,11 +1678,53 @@ export default function Home() {
                       </div>
                     </div>
                   )}
+                  {project.stage === "problem_frame_approved" && !editing && (
+                    <div className="reopen-banner">
+                      <div>
+                        <strong>问题界定第 {project.problem_frame_version} 版已批准</strong>
+                        <p>如需修改研究问题或构念，可重新打开；修改后下游产物将自动标记为已过期。</p>
+                      </div>
+                      <button
+                        className="secondary-button"
+                        disabled={loading}
+                        onClick={reopenProblemFrame}
+                      >
+                        重新打开修改
+                      </button>
+                    </div>
+                  )}
                 </>
               )}
 
               {activeStep === 1 && (
                 <>
+                  {evidence?.stale && (
+                    <div className="approval-readiness stale-recovery-banner">
+                      <div>
+                        <strong>问题界定已变更，当前文献证据已过期</strong>
+                        <p>
+                          {project.stage === "problem_frame_approved"
+                            ? "可按新问题重新生成检索策略，或确认沿用现有检索策略（已有筛选与 PDF 会保留）。"
+                            : "请先在阶段 1 完成问题界定的修改并重新批准，再恢复文献阶段。"}
+                        </p>
+                      </div>
+                      {project.stage === "problem_frame_approved" && (
+                        <div className="stale-recovery-actions">
+                          <button disabled={loading} onClick={regenerateSearchPlan}>
+                            按新问题重新生成策略
+                          </button>
+                          <button
+                            className="secondary-button"
+                            disabled={loading}
+                            onClick={confirmSearchPlan}
+                          >
+                            确认沿用现有策略
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {!evidence && project.stage === "problem_frame_approved" && (
                     <div className="success-box evidence-entry">
                       <span>
@@ -1658,6 +1738,7 @@ export default function Home() {
 
                   {evidence?.stage === "search_plan_review" && (
                     <SearchPlanEditor
+                      key={evidence.search_plan.generation.generated_at}
                       plan={evidence.search_plan}
                       loading={loading}
                       onApprove={approveSearchPlan}
@@ -1672,6 +1753,7 @@ export default function Home() {
                       appraisals={evidence.appraisals}
                       synthesis={evidence.synthesis}
                       loading={loading}
+                      onReopenSearchPlan={reopenSearchPlan}
                       onScreen={screenCandidate}
                       onUpload={uploadEvidenceDocument}
                       onReview={reviewEvidenceItem}
@@ -2268,6 +2350,7 @@ function LiteratureScreening({
   appraisals,
   synthesis,
   loading,
+  onReopenSearchPlan,
   onScreen,
   onUpload,
   onReview,
@@ -2282,6 +2365,7 @@ function LiteratureScreening({
   appraisals: EvidenceAppraisal[];
   synthesis: EvidenceSynthesis | null;
   loading: boolean;
+  onReopenSearchPlan: () => void;
   onScreen: (
     candidateId: string,
     status: "included" | "excluded",
@@ -2322,11 +2406,18 @@ function LiteratureScreening({
         <span>候选 {candidates.length}</span>
         <span className="included">已纳入 {included}</span>
         <span className="excluded">已排除 {excluded}</span>
+        <button
+          className="secondary-button screening-research-button"
+          disabled={loading}
+          onClick={onReopenSearchPlan}
+        >
+          修改检索策略并重搜
+        </button>
       </div>
       {candidates.length === 0 && (
         <div className="empty-state compact-empty">
           <h3>没有找到候选文献</h3>
-          <p>当前切片会保留空结果；下一版将增加修改策略并重新检索。</p>
+          <p>可以点击右上角「修改检索策略并重搜」，调整关键词或年份后重新检索。</p>
         </div>
       )}
       <div className="candidate-list">
