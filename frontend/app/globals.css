@@ -57,7 +57,7 @@ html, body {
   font-size: 13.5px;
   line-height: 1.65;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 button, input, textarea, select {
@@ -617,7 +617,9 @@ textarea {
 .sidebar {
   position: sticky;
   top: 0;
-  height: 100svh;
+  align-self: start;
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -828,6 +830,8 @@ textarea {
 }
 
 .sidebar-footer {
+  margin-top: auto;
+  flex-shrink: 0;
   display: grid;
   gap: 8px;
   border-top: 1px solid var(--hairline-rule);
@@ -918,7 +922,7 @@ textarea {
   border: 1px solid var(--hairline-rule);
   border-radius: var(--radius-panel);
   overflow: hidden;
-  margin-bottom: 12px;
+  margin-bottom: 16px;
 }
 .workflow-step {
   display: flex;
@@ -995,38 +999,6 @@ textarea {
 }
 .workflow-step.locked .step-title {
   color: var(--graphite-muted);
-}
-
-/* Audit Metadata Strip */
-.audit-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  background: var(--instrument-surface);
-  border: 1px solid var(--hairline-rule);
-  border-radius: var(--radius-control);
-  padding: 7px 12px;
-  margin-bottom: 16px;
-  font-size: 11px;
-  color: var(--graphite-muted);
-}
-.audit-item {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.audit-key {
-  font-size: 10px;
-  letter-spacing: 0.04em;
-  opacity: 0.8;
-}
-.audit-item strong {
-  color: var(--obsidian-slate);
-  font-weight: 500;
-}
-.audit-sep {
-  color: var(--hairline-rule);
 }
 
 /* Primary Panel */

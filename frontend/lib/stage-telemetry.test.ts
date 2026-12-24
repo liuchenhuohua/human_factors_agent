@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  computeAuditTelemetry,
   computeCurrentStep,
   computeStageSteps,
   type WorkspaceStateInput,
@@ -96,31 +95,4 @@ test("computeStageSteps marks evidence stale and keeps downstream locked", () =>
   assert.equal(steps[2].reachable, false);
   assert.equal(steps[2].badge, "待上游");
   assert.equal(steps[4].tone, "muted");
-});
-
-test("computeAuditTelemetry formats real project ETag and version without fabrication", () => {
-  const telemetry = computeAuditTelemetry(
-    0,
-    emptyWorkspace(makeProject("problem_frame_approved")),
-    '"9f4c2a1b3e0d7711"',
-  );
-
-  assert.equal(telemetry.artifactCode, "PF-9F4C2A1B");
-  assert.equal(telemetry.rev, "v2");
-  assert.equal(telemetry.hashLabel, "9f4c2a1b…7711");
-  assert.equal(telemetry.gateLabel, "APPROVED");
-  assert.equal(telemetry.gateTone, "sage");
-});
-
-test("computeAuditTelemetry returns dash when no hash or timestamp exists", () => {
-  const telemetry = computeAuditTelemetry(
-    0,
-    emptyWorkspace({ ...makeProject("intake"), problem_frame: null }),
-    null,
-  );
-
-  assert.equal(telemetry.hashLabel, "—");
-  assert.equal(telemetry.updatedAt, "—");
-  assert.equal(telemetry.rev, "v0");
-  assert.equal(telemetry.gateLabel, "INTAKE");
 });

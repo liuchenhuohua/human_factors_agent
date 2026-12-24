@@ -8,7 +8,6 @@ import {
 } from "./api-status";
 import { AuthGate } from "../components/auth/AuthGate";
 import { AdminBackupDrawer } from "../components/drawers/AdminBackupDrawer";
-import { AuditMetadataStrip } from "../components/shell/AuditMetadataStrip";
 import { NewResearchPanel } from "../components/shell/NewResearchPanel";
 import { SidebarRail } from "../components/shell/SidebarRail";
 import { StageStepper } from "../components/shell/StageStepper";
@@ -18,7 +17,6 @@ import { Stage3ExperimentPrep } from "../components/stages/Stage3ExperimentPrep"
 import { Stage4DataAnalysis } from "../components/stages/Stage4DataAnalysis";
 import { Stage5Recommendations } from "../components/stages/Stage5Recommendations";
 import {
-  computeAuditTelemetry,
   computeCurrentStep,
   computeStageSteps,
 } from "../lib/stage-telemetry";
@@ -74,7 +72,6 @@ export default function Home() {
   const [viewStage, setViewStage] = useState<number | null>(null);
   const [showAdmin, setShowAdmin] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [currentEtag, setCurrentEtag] = useState<string | null>(null);
   const [lastProjectId, setLastProjectId] = useState<string | null>(null);
   const workspaceRevision = useRef<string | null>(null);
 
@@ -164,7 +161,6 @@ export default function Home() {
     }
     if (response.ok && responseRevision) {
       workspaceRevision.current = responseRevision;
-      setCurrentEtag(responseRevision);
     }
     return response;
   }
@@ -228,7 +224,6 @@ export default function Home() {
     setEditing(false);
     setViewStage(null);
     setRevisionConflict(false);
-    setCurrentEtag(null);
     workspaceRevision.current = null;
   }
 
@@ -284,7 +279,6 @@ export default function Home() {
     setLoading(true);
     setError(null);
     workspaceRevision.current = null;
-    setCurrentEtag(null);
     try {
       const response = await authorizedFetch(
         `${apiBase}/api/projects/${projectId}/workspace`,
@@ -954,7 +948,6 @@ export default function Home() {
   const activeStep = viewStage !== null && viewStage <= currentStep ? viewStage : currentStep;
   const isViewingPast = activeStep < currentStep;
   const stageSteps = computeStageSteps(workspaceInput, activeStep);
-  const auditTelemetry = computeAuditTelemetry(activeStep, workspaceInput, currentEtag);
 
   function selectStep(index: number) {
     if (index > currentStep) return;
@@ -1031,7 +1024,6 @@ export default function Home() {
             </header>
 
             <StageStepper steps={stageSteps} onSelect={selectStep} />
-            <AuditMetadataStrip telemetry={auditTelemetry} />
 
             <section className="panel result-panel">
               <div className="panel-heading">
