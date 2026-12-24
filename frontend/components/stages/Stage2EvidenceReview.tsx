@@ -1,0 +1,1064 @@
+"use client";
+
+import { useState } from "react";
+import {
+  confidenceLabel,
+  reviewStatusLabel,
+  type AppraisalConcern,
+  type AppraisalConfidence,
+  type AppraisalJudgment,
+  type EvidenceAppraisal,
+  type EvidenceAppraisalContent,
+  type EvidenceDocument,
+  type EvidenceItem,
+  type EvidenceItemContent,
+  type EvidenceReview,
+  type EvidenceSynthesis,
+  type EvidenceSynthesisContent,
+  type ExperimentPlan,
+  type LiteratureCandidate,
+  type Project,
+  type SearchPlan,
+  type SearchPlanContent,
+  type SynthesisClaim,
+} from "../../lib/types";
+import { ApprovalGateBar } from "../shell/ApprovalGateBar";
+
+export interface Stage2EvidenceReviewProps {
+  readonly project: Project;
+  readonly evidence: EvidenceReview | null;
+  readonly experimentPlan: ExperimentPlan | null;
+  readonly loading: boolean;
+  readonly onStartEvidence: () => void;
+  readonly onRegenerateSearchPlan: () => void;
+  readonly onConfirmSearchPlan: () => void;
+  readonly onApproveSearchPlan: (content: SearchPlanContent) => void;
+  readonly onReopenSearchPlan: () => void;
+  readonly onScreen: (
+    candidateId: string,
+    status: "included" | "excluded",
+    reason: string,
+  ) => void;
+  readonly onUpload: (candidateId: string, file: File) => void;
+  readonly onReview: (
+    itemId: string,
+    content: EvidenceItemContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  readonly onAppraise: (itemId: string) => void;
+  readonly onReviewAppraisal: (
+    appraisalId: string,
+    content: EvidenceAppraisalContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  readonly onGenerateSynthesis: () => void;
+  readonly onReviewSynthesis: (
+    content: EvidenceSynthesisContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  readonly onStartExperimentPlan: () => void;
+}
+
+export function Stage2EvidenceReview({
+  project,
+  evidence,
+  experimentPlan,
+  loading,
+  onStartEvidence,
+  onRegenerateSearchPlan,
+  onConfirmSearchPlan,
+  onApproveSearchPlan,
+  onReopenSearchPlan,
+  onScreen,
+  onUpload,
+  onReview,
+  onAppraise,
+  onReviewAppraisal,
+  onGenerateSynthesis,
+  onReviewSynthesis,
+  onStartExperimentPlan,
+}: Stage2EvidenceReviewProps) {
+  return (
+    <div className="stage-content">
+      {evidence?.stale && (
+        <ApprovalGateBar
+          tone="rust"
+          title="上游问题界定已变更，当前文献证据标记为已过期"
+          subtitle={
+            project.stage === "problem_frame_approved"
+              ? "可按新问题重新生成检索策略，或复核后确认沿用现有检索策略（已有筛选与 PDF 会保留）。"
+              : "请先在 Stage 01 完成问题界定的修改并重新批准，再恢复文献阶段。"
+          }
+          actions={
+            project.stage === "problem_frame_approved" ? (
+              <>
+                <button
+                  type="button"
+                  className="secondary-button inline-btn"
+                  disabled={loading}
+                  onClick={onConfirmSearchPlan}
+                >
+                  确认沿用现有策略
+                </button>
+                <button
+                  type="button"
+                  className="primary-button compact"
+                  disabled={loading}
+                  onClick={onRegenerateSearchPlan}
+                >
+                  按新问题重新生成策略
+                </button>
+              </>
+            ) : undefined
+          }
+        />
+      )}
+
+      {!evidence && project.stage === "problem_frame_approved" && (
+        <ApprovalGateBar
+          tone="ochre"
+          title={`问题界定第 ${project.problem_frame_version} 版已批准，待启动文献检索`}
+          subtitle="生成可编辑的检索式、纳排标准与去重规则，经人工确认后再执行文献筛选与证据抽取。"
+          actions={
+            <button
+              type="button"
+              className="primary-button compact"
+              disabled={loading}
+              onClick={onStartEvidence}
+            >
+              生成文献检索策略
+            </button>
+          }
+        />
+      )}
+
+      {evidence?.stage === "search_plan_review" && (
+        <SearchPlanEditor
+          key={evidence.search_plan.generation.generated_at}
+          plan={evidence.search_plan}
+          loading={loading}
+          onApprove={onApproveSearchPlan}
+        />
+      )}
+
+      {evidence?.stage === "screening" && (
+        <LiteratureScreening
+          candidates={evidence.candidates}
+          documents={evidence.documents}
+          evidenceItems={evidence.evidence_items}
+          appraisals={evidence.appraisals}
+          synthesis={evidence.synthesis}
+          loading={loading}
+          onReopenSearchPlan={onReopenSearchPlan}
+          onScreen={onScreen}
+          onUpload={onUpload}
+          onReview={onReview}
+          onAppraise={onAppraise}
+          onReviewAppraisal={onReviewAppraisal}
+          onGenerateSynthesis={onGenerateSynthesis}
+          onReviewSynthesis={onReviewSynthesis}
+        />
+      )}
+
+      {evidence?.synthesis?.status === "approved" && !experimentPlan && (
+        <ApprovalGateBar
+          tone="sage"
+          title="Stage 02 · 证据综合已批准"
+          subtitle="可以生成带证据引用、功效分析输入与人工审批门控的 Stage 03 实验方案草案。"
+          actions={
+            <button
+              type="button"
+              className="primary-button compact"
+              disabled={loading}
+              onClick={onStartExperimentPlan}
+            >
+              生成实验方案 →
+            </button>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function SearchPlanEditor({
+  plan,
+  loading,
+  onApprove,
+}: {
+  plan: SearchPlan;
+  loading: boolean;
+  onApprove: (content: SearchPlanContent) => void;
+}) {
+  const [content, setContent] = useState<SearchPlanContent>({
+    query: plan.query,
+    keywords: plan.keywords,
+    inclusion_criteria: plan.inclusion_criteria,
+    exclusion_criteria: plan.exclusion_criteria,
+    from_year: plan.from_year,
+    until_year: plan.until_year,
+    max_results: plan.max_results,
+  });
+
+  function updateList(
+    field: "keywords" | "inclusion_criteria" | "exclusion_criteria",
+    value: string,
+  ) {
+    setContent((current) => ({
+      ...current,
+      [field]: value.split("\n").map((item) => item.trim()).filter(Boolean),
+    }));
+  }
+
+  return (
+    <div className="search-plan-editor">
+      <div className="form-intro">
+        <span>检索策略需要确认</span>
+        <p>关键词将发送到 Crossref。确认前可以修改检索式、年份和筛选标准。</p>
+      </div>
+      <label>
+        英文检索式
+        <textarea
+          rows={4}
+          value={content.query}
+          onChange={(event) =>
+            setContent((current) => ({ ...current, query: event.target.value }))
+          }
+        />
+      </label>
+      <label>
+        关键词 <small>每行一项</small>
+        <textarea
+          rows={5}
+          value={content.keywords.join("\n")}
+          onChange={(event) => updateList("keywords", event.target.value)}
+        />
+      </label>
+      <div className="field-grid">
+        <label>
+          起始年份
+          <input
+            type="number"
+            min={1900}
+            max={2100}
+            value={content.from_year ?? ""}
+            onChange={(event) =>
+              setContent((current) => ({
+                ...current,
+                from_year: event.target.value ? Number(event.target.value) : null,
+              }))
+            }
+          />
+        </label>
+        <label>
+          截止年份
+          <input
+            type="number"
+            min={1900}
+            max={2100}
+            value={content.until_year ?? ""}
+            onChange={(event) =>
+              setContent((current) => ({
+                ...current,
+                until_year: event.target.value ? Number(event.target.value) : null,
+              }))
+            }
+          />
+        </label>
+      </div>
+      <label>
+        纳入标准 <small>每行一项</small>
+        <textarea
+          rows={5}
+          value={content.inclusion_criteria.join("\n")}
+          onChange={(event) => updateList("inclusion_criteria", event.target.value)}
+        />
+      </label>
+      <label>
+        排除标准 <small>每行一项</small>
+        <textarea
+          rows={5}
+          value={content.exclusion_criteria.join("\n")}
+          onChange={(event) => updateList("exclusion_criteria", event.target.value)}
+        />
+      </label>
+      <label>
+        最大候选数量
+        <input
+          type="number"
+          min={5}
+          max={50}
+          value={content.max_results}
+          onChange={(event) =>
+            setContent((current) => ({
+              ...current,
+              max_results: Number(event.target.value),
+            }))
+          }
+        />
+      </label>
+      <button
+        className="primary-button"
+        disabled={loading}
+        onClick={() => onApprove(content)}
+      >
+        {loading ? "正在检索 Crossref…" : "确认策略并检索文献"}
+        <span>→</span>
+      </button>
+    </div>
+  );
+}
+
+function LiteratureScreening({
+  candidates,
+  documents,
+  evidenceItems,
+  appraisals,
+  synthesis,
+  loading,
+  onReopenSearchPlan,
+  onScreen,
+  onUpload,
+  onReview,
+  onAppraise,
+  onReviewAppraisal,
+  onGenerateSynthesis,
+  onReviewSynthesis,
+}: {
+  candidates: LiteratureCandidate[];
+  documents: EvidenceDocument[];
+  evidenceItems: EvidenceItem[];
+  appraisals: EvidenceAppraisal[];
+  synthesis: EvidenceSynthesis | null;
+  loading: boolean;
+  onReopenSearchPlan: () => void;
+  onScreen: (
+    candidateId: string,
+    status: "included" | "excluded",
+    reason: string,
+  ) => void;
+  onUpload: (candidateId: string, file: File) => void;
+  onReview: (
+    itemId: string,
+    content: EvidenceItemContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  onAppraise: (itemId: string) => void;
+  onReviewAppraisal: (
+    appraisalId: string,
+    content: EvidenceAppraisalContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  onGenerateSynthesis: () => void;
+  onReviewSynthesis: (
+    content: EvidenceSynthesisContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const included = candidates.filter((item) => item.screening_status === "included").length;
+  const excluded = candidates.filter((item) => item.screening_status === "excluded").length;
+  const approvedItems = evidenceItems.filter((item) => item.status === "approved");
+  const readyForSynthesis = approvedItems.length > 0 && approvedItems.every((item) =>
+    appraisals.some(
+      (appraisal) => appraisal.evidence_item_id === item.id && appraisal.status === "approved",
+    ),
+  );
+  return (
+    <div className="screening-board">
+      <div className="screening-summary">
+        <span>候选 {candidates.length}</span>
+        <span className="included">已纳入 {included}</span>
+        <span className="excluded">已排除 {excluded}</span>
+        <button
+          className="secondary-button screening-research-button"
+          disabled={loading}
+          onClick={onReopenSearchPlan}
+        >
+          修改检索策略并重搜
+        </button>
+      </div>
+      {candidates.length === 0 && (
+        <div className="empty-state compact-empty">
+          <h3>没有找到候选文献</h3>
+          <p>可以点击右上角「修改检索策略并重搜」，调整关键词或年份后重新检索。</p>
+        </div>
+      )}
+      <div className="candidate-list">
+        {candidates.map((candidate) => (
+          <CandidateCard
+            candidate={candidate}
+            document={documents.find((item) => item.candidate_id === candidate.id)}
+            evidenceItem={evidenceItems.find((item) => item.candidate_id === candidate.id)}
+            appraisal={appraisals.find((item) =>
+              item.evidence_item_id === evidenceItems.find(
+                (evidenceItem) => evidenceItem.candidate_id === candidate.id,
+              )?.id
+            )}
+            loading={loading}
+            onScreen={onScreen}
+            onUpload={onUpload}
+            onReview={onReview}
+            onAppraise={onAppraise}
+            onReviewAppraisal={onReviewAppraisal}
+            key={candidate.id}
+          />
+        ))}
+      </div>
+      {readyForSynthesis && !synthesis && (
+        <div className="synthesis-entry">
+          <div>
+            <strong>所有可用证据均已完成质量评价</strong>
+            <p>现在可以建立跨文献矩阵并生成待审核的叙述性综合。</p>
+          </div>
+          <button disabled={loading} onClick={onGenerateSynthesis}>
+            生成证据矩阵与综合
+          </button>
+        </div>
+      )}
+      {synthesis?.status === "needs_revision" && (
+        <div className="synthesis-entry">
+          <div>
+            <strong>综合已标记为需修订</strong>
+            <p>可调整证据或评价后，重新生成矩阵与叙述性综合。</p>
+          </div>
+          <button disabled={loading} onClick={onGenerateSynthesis}>
+            重新生成综合
+          </button>
+        </div>
+      )}
+      {synthesis && (
+        <EvidenceSynthesisEditor
+          key={synthesis.id}
+          synthesis={synthesis}
+          loading={loading}
+          onReview={onReviewSynthesis}
+        />
+      )}
+    </div>
+  );
+}
+
+function CandidateCard({
+  candidate,
+  document,
+  evidenceItem,
+  appraisal,
+  loading,
+  onScreen,
+  onUpload,
+  onReview,
+  onAppraise,
+  onReviewAppraisal,
+}: {
+  candidate: LiteratureCandidate;
+  document?: EvidenceDocument;
+  evidenceItem?: EvidenceItem;
+  appraisal?: EvidenceAppraisal;
+  loading: boolean;
+  onScreen: (
+    candidateId: string,
+    status: "included" | "excluded",
+    reason: string,
+  ) => void;
+  onUpload: (candidateId: string, file: File) => void;
+  onReview: (
+    itemId: string,
+    content: EvidenceItemContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+  onAppraise: (itemId: string) => void;
+  onReviewAppraisal: (
+    appraisalId: string,
+    content: EvidenceAppraisalContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const [reason, setReason] = useState(candidate.screening_reason ?? "");
+  const [file, setFile] = useState<File | null>(null);
+  return (
+    <article className={`candidate-card ${candidate.screening_status}`}>
+      <div className="candidate-meta">
+        <span>{candidate.publication_year ?? "年份未知"}</span>
+        <span>{candidate.venue ?? candidate.work_type ?? "来源未知"}</span>
+        {candidate.doi && <span>DOI {candidate.doi}</span>}
+      </div>
+      <h3>{candidate.title}</h3>
+      <p>{candidate.authors.length ? candidate.authors.join("、") : "作者信息缺失"}</p>
+      <a href={candidate.url} target="_blank" rel="noreferrer">查看来源 ↗</a>
+      <textarea
+        rows={2}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+        placeholder="记录纳入或排除理由"
+      />
+      <div className="candidate-actions">
+        <button
+          disabled={loading || reason.trim().length < 3}
+          onClick={() => onScreen(candidate.id, "excluded", reason)}
+        >
+          排除
+        </button>
+        <button
+          className="include-button"
+          disabled={loading || reason.trim().length < 3}
+          onClick={() => onScreen(candidate.id, "included", reason)}
+        >
+          纳入
+        </button>
+      </div>
+      {candidate.screening_status === "included" && !document && (
+        <div className="pdf-upload">
+          <div>
+            <strong>上传研究全文</strong>
+            <small>仅支持包含可选择文字的 PDF，最大 25 MB。</small>
+          </div>
+          <input
+            type="file"
+            accept="application/pdf,.pdf"
+            onChange={(event) => setFile(event.target.files?.[0] ?? null)}
+          />
+          <button
+            disabled={loading || !file}
+            onClick={() => file && onUpload(candidate.id, file)}
+          >
+            {loading ? "正在提取…" : "上传并提取证据"}
+          </button>
+        </div>
+      )}
+      {document && (
+        <div className="document-meta">
+          <span>PDF 已导入</span>
+          <strong>{document.filename}</strong>
+          <small>{document.page_count} 页 · {(document.byte_size / 1024).toFixed(1)} KB</small>
+        </div>
+      )}
+      {evidenceItem && (
+        <EvidenceItemEditor
+          item={evidenceItem}
+          loading={loading}
+          onReview={onReview}
+        />
+      )}
+      {evidenceItem?.status === "approved" && !appraisal && (
+        <div className="appraisal-entry">
+          <div>
+            <strong>下一步：研究质量评价</strong>
+            <small>生成评价草案后，需要人工判断设计、样本、测量和偏倚风险。</small>
+          </div>
+          <button disabled={loading} onClick={() => onAppraise(evidenceItem.id)}>
+            生成评价草案
+          </button>
+        </div>
+      )}
+      {appraisal && (
+        <EvidenceAppraisalEditor
+          appraisal={appraisal}
+          loading={loading}
+          onReview={onReviewAppraisal}
+        />
+      )}
+    </article>
+  );
+}
+
+function EvidenceItemEditor({
+  item,
+  loading,
+  onReview,
+}: {
+  item: EvidenceItem;
+  loading: boolean;
+  onReview: (
+    itemId: string,
+    content: EvidenceItemContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const [content, setContent] = useState<EvidenceItemContent>({
+    research_questions: item.research_questions,
+    study_design: item.study_design,
+    participants: item.participants,
+    sample_size: item.sample_size,
+    task_context: item.task_context,
+    independent_variables: item.independent_variables,
+    dependent_variables: item.dependent_variables,
+    control_variables: item.control_variables,
+    measures: item.measures,
+    statistical_methods: item.statistical_methods,
+    key_findings: item.key_findings,
+    effect_sizes: item.effect_sizes,
+    limitations: item.limitations,
+    source_excerpts: item.source_excerpts,
+  });
+  const [note, setNote] = useState(item.reviewer_note ?? "");
+
+  const listFields = [
+    ["research_questions", "研究问题或假设"],
+    ["independent_variables", "自变量"],
+    ["dependent_variables", "因变量"],
+    ["control_variables", "控制变量"],
+    ["measures", "测量工具与量表"],
+    ["statistical_methods", "统计方法"],
+    ["key_findings", "关键结果"],
+    ["effect_sizes", "效应量"],
+    ["limitations", "研究局限"],
+  ] as const;
+
+  function updateList(field: typeof listFields[number][0], value: string) {
+    setContent((current) => ({
+      ...current,
+      [field]: value.split("\n").map((entry) => entry.trim()).filter(Boolean),
+    }));
+  }
+
+  return (
+    <div className="evidence-item-editor">
+      <div className="evidence-item-heading">
+        <div>
+          <strong>结构化证据</strong>
+          <small>
+            {item.generation.generator === "human"
+              ? "人工复核版本"
+              : item.generation.model ?? "本地保守提取"}
+          </small>
+        </div>
+        <span className={`evidence-status ${item.status}`}>
+          {item.status === "approved" ? "已批准" : item.status === "needs_revision" ? "需修订" : "待复核"}
+        </span>
+      </div>
+      <div className="field-grid">
+        <label>
+          研究设计
+          <input
+            value={content.study_design ?? ""}
+            onChange={(event) => setContent((current) => ({ ...current, study_design: event.target.value || null }))}
+          />
+        </label>
+        <label>
+          样本量
+          <input
+            type="number"
+            min={1}
+            value={content.sample_size ?? ""}
+            onChange={(event) => setContent((current) => ({
+              ...current,
+              sample_size: event.target.value ? Number(event.target.value) : null,
+            }))}
+          />
+        </label>
+      </div>
+      <label>
+        参与者
+        <input
+          value={content.participants ?? ""}
+          onChange={(event) => setContent((current) => ({ ...current, participants: event.target.value || null }))}
+        />
+      </label>
+      <label>
+        任务与场景
+        <textarea
+          rows={2}
+          value={content.task_context ?? ""}
+          onChange={(event) => setContent((current) => ({ ...current, task_context: event.target.value || null }))}
+        />
+      </label>
+      {listFields.map(([field, label]) => (
+        <label key={field}>
+          {label} <small>每行一项</small>
+          <textarea
+            rows={3}
+            value={content[field].join("\n")}
+            onChange={(event) => updateList(field, event.target.value)}
+          />
+        </label>
+      ))}
+      <div className="source-excerpts">
+        <strong>原文依据</strong>
+        {content.source_excerpts.map((excerpt, index) => (
+          <blockquote key={`${excerpt.page_number}-${index}`}>
+            <span>第 {excerpt.page_number} 页 · {excerpt.relevance}</span>
+            {excerpt.text}
+          </blockquote>
+        ))}
+      </div>
+      <label>
+        复核备注
+        <textarea
+          rows={2}
+          value={note}
+          onChange={(event) => setNote(event.target.value)}
+          placeholder="记录人工修订或仍需确认的问题"
+        />
+      </label>
+      <div className="evidence-review-actions">
+        <button
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
+          onClick={() => onReview(item.id, content, "needs_revision", note)}
+        >
+          标记需修订
+        </button>
+        <button
+          className="approve-evidence"
+          disabled={loading}
+          onClick={() => onReview(item.id, content, "approved", note)}
+        >
+          批准为可用证据
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EvidenceAppraisalEditor({
+  appraisal,
+  loading,
+  onReview,
+}: {
+  appraisal: EvidenceAppraisal;
+  loading: boolean;
+  onReview: (
+    appraisalId: string,
+    content: EvidenceAppraisalContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const [content, setContent] = useState<EvidenceAppraisalContent>({
+    design_appropriateness: appraisal.design_appropriateness,
+    sample_adequacy: appraisal.sample_adequacy,
+    measurement_validity: appraisal.measurement_validity,
+    analysis_adequacy: appraisal.analysis_adequacy,
+    bias_risk: appraisal.bias_risk,
+    directness: appraisal.directness,
+    overall_confidence: appraisal.overall_confidence,
+    strengths: appraisal.strengths,
+    concerns: appraisal.concerns,
+  });
+  const [note, setNote] = useState(appraisal.reviewer_note ?? "");
+  const domains = [
+    ["design_appropriateness", "研究设计适切性"],
+    ["sample_adequacy", "样本充分性"],
+    ["measurement_validity", "测量有效性"],
+    ["analysis_adequacy", "统计分析适切性"],
+    ["bias_risk", "偏倚风险"],
+    ["directness", "对当前问题的直接性"],
+  ] as const;
+
+  function updateJudgment(
+    field: typeof domains[number][0],
+    patch: Partial<AppraisalJudgment>,
+  ) {
+    setContent((current) => ({
+      ...current,
+      [field]: { ...current[field], ...patch },
+    }));
+  }
+
+  return (
+    <div className="appraisal-editor">
+      <div className="evidence-item-heading">
+        <div>
+          <strong>研究质量评价</strong>
+          <small>辅助评价草案，不等同于正式 GRADE 或 RoB 2 评价</small>
+        </div>
+        <span className={`evidence-status ${appraisal.status}`}>
+          {reviewStatusLabel(appraisal.status)}
+        </span>
+      </div>
+      <div className="appraisal-domains">
+        {domains.map(([field, label]) => (
+          <div className="appraisal-domain" key={field}>
+            <label>
+              {label}
+              <select
+                value={content[field].concern}
+                onChange={(event) => updateJudgment(field, {
+                  concern: event.target.value as AppraisalConcern,
+                })}
+              >
+                <option value="low">低关注</option>
+                <option value="some_concerns">存在一些关注</option>
+                <option value="high">高关注</option>
+                <option value="unclear">信息不足</option>
+              </select>
+            </label>
+            <textarea
+              rows={2}
+              value={content[field].rationale}
+              onChange={(event) => updateJudgment(field, { rationale: event.target.value })}
+            />
+          </div>
+        ))}
+      </div>
+      <label>
+        单篇研究总体可信度
+        <select
+          value={content.overall_confidence}
+          onChange={(event) => setContent((current) => ({
+            ...current,
+            overall_confidence: event.target.value as AppraisalConfidence,
+          }))}
+        >
+          <option value="high">高</option>
+          <option value="moderate">中等</option>
+          <option value="low">低</option>
+          <option value="unclear">信息不足</option>
+        </select>
+      </label>
+      {(["strengths", "concerns"] as const).map((field) => (
+        <label key={field}>
+          {field === "strengths" ? "主要优势" : "主要关注"} <small>每行一项</small>
+          <textarea
+            rows={3}
+            value={content[field].join("\n")}
+            onChange={(event) => setContent((current) => ({
+              ...current,
+              [field]: event.target.value.split("\n").map((item) => item.trim()).filter(Boolean),
+            }))}
+          />
+        </label>
+      ))}
+      <label>
+        评价复核备注
+        <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="evidence-review-actions">
+        <button
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
+          onClick={() => onReview(appraisal.id, content, "needs_revision", note)}
+        >
+          标记需修订
+        </button>
+        <button
+          className="approve-evidence"
+          disabled={loading}
+          onClick={() => onReview(appraisal.id, content, "approved", note)}
+        >
+          批准质量评价
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function EvidenceSynthesisEditor({
+  synthesis,
+  loading,
+  onReview,
+}: {
+  synthesis: EvidenceSynthesis;
+  loading: boolean;
+  onReview: (
+    content: EvidenceSynthesisContent,
+    status: "approved" | "needs_revision",
+    note: string,
+  ) => void;
+}) {
+  const [content, setContent] = useState<EvidenceSynthesisContent>({
+    matrix: synthesis.matrix,
+    consistent_findings: synthesis.consistent_findings,
+    conflicting_findings: synthesis.conflicting_findings,
+    evidence_gaps: synthesis.evidence_gaps,
+    transferability_notes: synthesis.transferability_notes,
+    cautions: synthesis.cautions,
+  });
+  const [note, setNote] = useState(synthesis.reviewer_note ?? "");
+
+  function updateClaim(
+    group: "consistent_findings" | "conflicting_findings",
+    index: number,
+    patch: Partial<SynthesisClaim>,
+  ) {
+    setContent((current) => ({
+      ...current,
+      [group]: current[group].map((claim, claimIndex) =>
+        claimIndex === index ? { ...claim, ...patch } : claim
+      ),
+    }));
+  }
+
+  function addClaim(group: "consistent_findings" | "conflicting_findings") {
+    if (content.matrix.length < 2) return;
+    setContent((current) => ({
+      ...current,
+      [group]: [
+        ...current[group],
+        {
+          statement: "",
+          evidence_item_ids: current.matrix.slice(0, 2).map((row) => row.evidence_item_id),
+          confidence: "unclear" as const,
+          rationale: "",
+        },
+      ],
+    }));
+  }
+
+  function removeClaim(
+    group: "consistent_findings" | "conflicting_findings",
+    index: number,
+  ) {
+    setContent((current) => ({
+      ...current,
+      [group]: current[group].filter((_, claimIndex) => claimIndex !== index),
+    }));
+  }
+
+  const claimsValid = [
+    ...content.consistent_findings,
+    ...content.conflicting_findings,
+  ].every((claim) =>
+    claim.statement.trim().length >= 3
+    && claim.rationale.trim().length >= 3
+    && new Set(claim.evidence_item_ids).size >= 2
+  );
+
+  return (
+    <section className="synthesis-editor">
+      <div className="evidence-item-heading">
+        <div>
+          <span className="section-kicker">跨文献综合</span>
+          <h3>证据矩阵与综合判断</h3>
+        </div>
+        <span className={`evidence-status ${synthesis.status}`}>
+          {reviewStatusLabel(synthesis.status)}
+        </span>
+      </div>
+      <div className="matrix-scroll">
+        <table className="evidence-matrix">
+          <thead>
+            <tr>
+              <th>文献</th>
+              <th>人群与场景</th>
+              <th>设计与样本</th>
+              <th>变量/干预</th>
+              <th>结果与测量</th>
+              <th>发现与效应量</th>
+              <th>可信度</th>
+            </tr>
+          </thead>
+          <tbody>
+            {content.matrix.map((row) => (
+              <tr key={row.evidence_item_id}>
+                <td>{row.citation}</td>
+                <td>{row.population_and_context}</td>
+                <td>{row.design_and_sample}</td>
+                <td>{row.exposures_or_interventions.join("；") || "未报告"}</td>
+                <td>{row.outcomes_and_measures.join("；") || "未报告"}</td>
+                <td>{row.findings_and_effects.join("；") || "未报告"}</td>
+                <td>{confidenceLabel(row.appraisal_confidence)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {(["consistent_findings", "conflicting_findings"] as const).map((group) => (
+        <div className="synthesis-claims" key={group}>
+          <div className="synthesis-claim-heading">
+            <strong>{group === "consistent_findings" ? "一致发现" : "冲突发现"}</strong>
+            <button
+              disabled={content.matrix.length < 2}
+              onClick={() => addClaim(group)}
+            >
+              添加结论
+            </button>
+          </div>
+          {content[group].length === 0 && <small>当前没有形成该类跨研究结论。</small>}
+          {content[group].map((claim, index) => (
+            <div className="synthesis-claim" key={`${group}-${index}`}>
+              <textarea
+                rows={2}
+                value={claim.statement}
+                onChange={(event) => updateClaim(group, index, { statement: event.target.value })}
+              />
+              <textarea
+                rows={2}
+                value={claim.rationale}
+                onChange={(event) => updateClaim(group, index, { rationale: event.target.value })}
+              />
+              <select
+                value={claim.confidence}
+                onChange={(event) => updateClaim(group, index, {
+                  confidence: event.target.value as AppraisalConfidence,
+                })}
+              >
+                <option value="high">高可信度</option>
+                <option value="moderate">中等可信度</option>
+                <option value="low">低可信度</option>
+                <option value="unclear">信息不足</option>
+              </select>
+              <button className="remove-claim" onClick={() => removeClaim(group, index)}>
+                删除
+              </button>
+              <div className="claim-references">
+                <span>支持该结论的证据（至少两项）</span>
+                {content.matrix.map((row) => {
+                  const checked = claim.evidence_item_ids.includes(row.evidence_item_id);
+                  return (
+                    <label key={row.evidence_item_id}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => updateClaim(group, index, {
+                          evidence_item_ids: checked
+                            ? claim.evidence_item_ids.filter((id) => id !== row.evidence_item_id)
+                            : [...claim.evidence_item_ids, row.evidence_item_id],
+                        })}
+                      />
+                      {row.citation}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      ))}
+      {([
+        ["evidence_gaps", "证据缺口"],
+        ["transferability_notes", "适用性与迁移说明"],
+        ["cautions", "使用警示"],
+      ] as const).map(([field, label]) => (
+        <label key={field}>
+          {label} <small>每行一项</small>
+          <textarea
+            rows={4}
+            value={content[field].join("\n")}
+            onChange={(event) => setContent((current) => ({
+              ...current,
+              [field]: event.target.value.split("\n").map((item) => item.trim()).filter(Boolean),
+            }))}
+          />
+        </label>
+      ))}
+      <label>
+        综合复核备注
+        <textarea rows={2} value={note} onChange={(event) => setNote(event.target.value)} />
+      </label>
+      <div className="evidence-review-actions">
+        <button
+          title={note.trim().length < 3 ? "请先填写至少 3 个字符的说明" : undefined} disabled={loading || note.trim().length < 3}
+          onClick={() => onReview(content, "needs_revision", note)}
+        >
+          标记需修订
+        </button>
+        <button
+          className="approve-evidence"
+          disabled={loading || !claimsValid}
+          onClick={() => onReview(content, "approved", note)}
+        >
+          批准证据综合
+        </button>
+      </div>
+    </section>
+  );
+}
+

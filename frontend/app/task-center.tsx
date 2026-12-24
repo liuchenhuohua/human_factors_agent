@@ -97,13 +97,15 @@ async function responseError(response: Response, fallback: string) {
   return new Error(body?.detail ?? fallback);
 }
 
+export interface TaskCenterProps {
+  readonly apiBase: string;
+  readonly accessToken: string;
+}
+
 export function TaskCenter({
   apiBase,
   accessToken,
-}: {
-  apiBase: string;
-  accessToken: string;
-}) {
+}: TaskCenterProps) {
   const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   const [creating, setCreating] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
@@ -234,14 +236,14 @@ export function TaskCenter({
     <section className="task-center" aria-labelledby="task-center-title">
       <div className="task-center-heading">
         <div>
-          <span className="section-kicker">管理员工具</span>
-          <h2 id="task-center-title">备份与任务中心</h2>
+          <h3 id="task-center-title">完整迁移快照</h3>
           <p>创建可校验的完整迁移包，并持续查看后台执行进度。</p>
         </div>
         <div className="task-center-actions">
-          <span>{streamStateLabel(streamState)}</span>
+          <span className={`stream-pill ${streamState}`}>{streamStateLabel(streamState)}</span>
           <button
             type="button"
+            className="primary-button compact"
             disabled={creating || hasActiveJob}
             onClick={createMigrationBundle}
           >
@@ -249,7 +251,7 @@ export function TaskCenter({
               ? "正在提交…"
               : hasActiveJob
                 ? "备份进行中"
-                : "创建完整备份"}
+                : "立即创建快照备份"}
           </button>
         </div>
       </div>
@@ -277,7 +279,7 @@ export function TaskCenter({
                   <strong>完整迁移备份</strong>
                   {job.attempt > 1 && <small>第 {job.attempt} 次执行</small>}
                 </div>
-                <time dateTime={job.created_at}>{formatTime(job.created_at)}</time>
+                <time className="mono-num" dateTime={job.created_at}>{formatTime(job.created_at)}</time>
               </div>
 
               <div className="task-progress-row">
@@ -291,7 +293,7 @@ export function TaskCenter({
                 >
                   <span style={{ width: `${job.progress}%` }} />
                 </div>
-                <strong>{job.progress}%</strong>
+                <strong className="mono-num">{job.progress}%</strong>
               </div>
 
               <div className="task-current-stage">
