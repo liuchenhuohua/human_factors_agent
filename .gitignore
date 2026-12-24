@@ -25,4 +25,8 @@ data/migrations/
 backend/data/uploads/
 backend/data/datasets/
 backend/data/migrations/
+.agents/
+.stitch/
+docs/research/
+*.tsbuildinfo
 

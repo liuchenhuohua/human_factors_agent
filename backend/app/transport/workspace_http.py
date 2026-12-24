@@ -36,6 +36,14 @@ def create_workspace_router(
     def get_workspace(project_id: UUID) -> ProjectWorkspaceSnapshot:
         return _get_workspace(workflow, project_id)
 
+    @router.delete("/projects/{project_id}", status_code=204)
+    def delete_project(project_id: UUID) -> Response:
+        try:
+            workflow.delete(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        return Response(status_code=204)
+
     @router.get("/projects/{project_id}/decision-package.docx")
     def export_docx(project_id: UUID) -> Response:
         snapshot = _get_workspace(workflow, project_id)

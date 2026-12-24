@@ -99,6 +99,7 @@ class DecisionPackageExporter:
         evidence = snapshot.evidence
         if (
             evidence is None
+            or evidence.stale
             or evidence.synthesis is None
             or evidence.synthesis.status is not ReviewStatus.APPROVED
         ):

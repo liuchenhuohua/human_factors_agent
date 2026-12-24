@@ -85,6 +85,27 @@ class ProjectWorkflow:
         )
         return self._require_project(project_id)
 
+    def reopen_problem_frame(
+        self, project_id: UUID, note: str | None = None
+    ) -> Project:
+        project = self._require_project(project_id).reopen_problem_frame(note)
+        self._store.save(project)
+        # Rewind the LangGraph checkpoint to just before review_problem_frame
+        # so the next edit/revise/approve command resumes normally.
+        self._graph.update_state(
+            self._config(project_id),
+            {
+                "problem_frame": (
+                    project.problem_frame.model_dump(mode="json")
+                    if project.problem_frame
+                    else None
+                ),
+                "stage": project.stage.value,
+            },
+            as_node="frame_problem",
+        )
+        return project
+
     def request_problem_frame_revision(
         self, project_id: UUID, feedback: str
     ) -> Project:

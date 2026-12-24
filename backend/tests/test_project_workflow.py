@@ -63,3 +63,25 @@ def test_problem_frame_can_be_edited_and_regenerated(
     assert revised.stage is ProjectStage.PROBLEM_FRAME_REVIEW
     assert revised.review_history[-1].action == "revision_requested"
 
+    approved = workflow.approve_problem_frame(project.id)
+    assert approved.stage is ProjectStage.PROBLEM_FRAME_APPROVED
+
+    reopened = workflow.reopen_problem_frame(project.id, "补充新的混杂因素")
+    assert reopened.stage is ProjectStage.PROBLEM_FRAME_REVIEW
+    assert reopened.problem_frame_version == 3
+    assert reopened.review_history[-1].action == "reopened"
+
+    re_edited = workflow.edit_problem_frame(
+        project.id,
+        ProblemFrameContent(
+            research_question="夜班与日班操作员在界面任务错误率与疲劳负荷上是否存在显著差异？",
+            human_factors_constructs=["可用性", "疲劳与昼夜节律"],
+            candidate_outcomes=["错误率", "任务完成时间"],
+            assumptions=["两组执行相同任务"],
+            uncertainties=["操作经验与照明条件可能构成混杂因素"],
+        ),
+    )
+    assert re_edited.problem_frame_version == 4
+    re_approved = workflow.approve_problem_frame(project.id)
+    assert re_approved.stage is ProjectStage.PROBLEM_FRAME_APPROVED
+

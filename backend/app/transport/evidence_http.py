@@ -55,8 +55,46 @@ def create_evidence_router(workflow: EvidenceWorkflow) -> APIRouter:
             return workflow.approve_search_plan(project_id, content)
         except KeyError as error:
             raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
         except LiteratureSearchError as error:
             raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @router.post(
+        "/projects/{project_id}/evidence/search-plan/reopen",
+        response_model=EvidenceReview,
+    )
+    def reopen_search_plan(project_id: UUID) -> EvidenceReview:
+        try:
+            return workflow.reopen_search_plan(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+
+    @router.post(
+        "/projects/{project_id}/evidence/search-plan/regenerate",
+        response_model=EvidenceReview,
+    )
+    def regenerate_search_plan(project_id: UUID) -> EvidenceReview:
+        try:
+            return workflow.regenerate_search_plan(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
+        except EvidencePlanningError as error:
+            raise HTTPException(status_code=502, detail=str(error)) from error
+
+    @router.post(
+        "/projects/{project_id}/evidence/search-plan/confirm",
+        response_model=EvidenceReview,
+    )
+    def confirm_search_plan(project_id: UUID) -> EvidenceReview:
+        try:
+            return workflow.confirm_search_plan(project_id)
+        except KeyError as error:
+            raise HTTPException(status_code=404, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from error
 
     @router.post(
         "/projects/{project_id}/evidence/candidates/{candidate_id}/screen",

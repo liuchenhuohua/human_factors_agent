@@ -19,6 +19,7 @@ from app.adapters.background_job_stores import (
     SQLiteBackgroundJobStore,
     SqlAlchemyBackgroundJobStore,
 )
+from app.adapters.project_purger import SqlProjectPurger
 from app.adapters.project_write_lock import (
     InProcessProjectWriteLock,
     PostgresProjectWriteLock,
@@ -35,6 +36,7 @@ from app.config import Settings
 from app.database_migrations import (
     DatabaseMigrationManager,
     normalize_sqlalchemy_database_url,
+    sqlite_database_url,
 )
 from app.domain.concurrency import ProjectWriteLock
 from app.domain.dataset_ports import DatasetStore
@@ -65,6 +67,7 @@ class PersistenceBundle:
     identity_store: IdentityStore
     background_job_store: BackgroundJobStore
     project_write_lock: ProjectWriteLock
+    project_purger: SqlProjectPurger
     _engine: Engine | None = field(default=None, repr=False)
     _lock_engine: Engine | None = field(default=None, repr=False)
 
@@ -90,6 +93,9 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
             identity_store=SQLiteIdentityStore(database_path),
             background_job_store=SQLiteBackgroundJobStore(database_path),
             project_write_lock=InProcessProjectWriteLock(),
+            project_purger=SqlProjectPurger(
+                create_engine(sqlite_database_url(database_path), poolclass=NullPool)
+            ),
         )
 
     raw_database_url = app_settings.database_url.get_secret_value()
@@ -114,6 +120,7 @@ def build_persistence(app_settings: Settings) -> PersistenceBundle:
         identity_store=PostgresIdentityStore(engine),
         background_job_store=SqlAlchemyBackgroundJobStore(engine),
         project_write_lock=PostgresProjectWriteLock(lock_engine),
+        project_purger=SqlProjectPurger(engine),
         _engine=engine,
         _lock_engine=lock_engine,
     )

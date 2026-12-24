@@ -29,12 +29,13 @@ from app.domain.evidence import (
     ParsedPage,
     ScreeningRequest,
     ScreeningStatus,
+    SearchPlanContent,
     SourceExcerpt,
     SynthesisClaim,
     ReviewStatus,
 )
 from app.domain.evidence_ports import DocumentValidationError
-from app.domain.project import ProjectIntake
+from app.domain.project import ProblemFrameContent, ProjectIntake
 from app.workflows.evidence_workflow import EvidenceWorkflow
 from app.workflows.project_workflow import ProjectWorkflow
 
@@ -275,9 +276,102 @@ def test_evidence_workflow_plans_searches_and_screens(
         project.id,
         EvidenceSynthesisReviewRequest(
             content=synthesis_content,
+            status=ReviewStatus.NEEDS_REVISION,
+            note="先标记需修订，验证可以重新生成综合",
+        ),
+    )
+    revised_id = review.synthesis.id
+    review = workflow.generate_synthesis(project.id)
+    assert review.synthesis.id != revised_id
+    assert review.synthesis.status is ReviewStatus.PENDING_REVIEW
+    pending_id = review.synthesis.id
+    assert workflow.generate_synthesis(project.id).synthesis.id == pending_id
+    review = workflow.review_synthesis(
+        project.id,
+        EvidenceSynthesisReviewRequest(
+            content=synthesis_content,
             status=ReviewStatus.APPROVED,
             note="已核对矩阵、证据缺口与适用范围",
         ),
     )
     assert review.synthesis is not None
     assert review.synthesis.status is ReviewStatus.APPROVED
+
+
+def test_reopen_problem_frame_marks_evidence_stale_and_research_merges_candidates(
+    tmp_path: Path,
+    clarification_answers: dict[str, str],
+) -> None:
+    db_path = tmp_path / "research.db"
+    project_store = SQLiteProjectStore(db_path)
+    evidence_store = SQLiteEvidenceStore(db_path)
+    project_workflow = ProjectWorkflow(RuleBasedProblemFramer(), project_store)
+    project = project_workflow.start(
+        ProjectIntake(
+            name="认知负荷研究",
+            pain_point="复杂界面导致操作员认知负荷升高且容易出错",
+            population="控制室操作员",
+            context="日常监控和告警处置任务",
+        )
+    )
+    project_workflow.submit_clarifications(project.id, clarification_answers)
+    project_workflow.approve_problem_frame(project.id)
+    workflow = EvidenceWorkflow(
+        RuleBasedEvidencePlanner(),
+        FakeLiteratureSearch(),
+        project_store,
+        evidence_store,
+        FakeDocumentStorage(),
+        FakePdfTextExtractor(),
+        RuleBasedEvidenceExtractor(),
+        RuleBasedEvidenceAppraiser(),
+        RuleBasedEvidenceSynthesizer(),
+    )
+    review = workflow.start(project.id)
+    plan_content = SearchPlanContent.model_validate(
+        review.search_plan.model_dump(include=set(SearchPlanContent.model_fields))
+    )
+    review = workflow.approve_search_plan(project.id, plan_content)
+    initial_count = len(review.candidates)
+    first_id = review.candidates[0].id
+    review = workflow.screen_candidate(
+        project.id,
+        first_id,
+        ScreeningRequest(status=ScreeningStatus.INCLUDED, reason="核心相关研究"),
+    )
+
+    # Reopen search plan and re-search: keeps existing screening and deduplicates.
+    review = workflow.reopen_search_plan(project.id)
+    assert review.stage is EvidenceStage.SEARCH_PLAN_REVIEW
+    review = workflow.approve_search_plan(
+        project.id,
+        plan_content.model_copy(update={"query": "control room alarm cognitive load"}),
+    )
+    assert review.stage is EvidenceStage.SCREENING
+    assert len(review.candidates) == initial_count
+    assert review.candidates[0].screening_status is ScreeningStatus.INCLUDED
+
+    # Reopen and change problem frame -> evidence review automatically becomes stale.
+    project_workflow.reopen_problem_frame(project.id)
+    stale_review = workflow.get(project.id)
+    assert stale_review is not None
+    assert stale_review.stale is True
+
+    updated_frame = ProblemFrameContent(
+        research_question="重新界定：多告警并发下控制室操作员的认知负荷与误判率变化？",
+        human_factors_constructs=["认知负荷", "态势感知"],
+        candidate_outcomes=["误判率", "响应时间"],
+        assumptions=["模拟台可复现真实告警分布"],
+        uncertainties=["疲劳度可能影响响应时间"],
+    )
+    project_workflow.edit_problem_frame(project.id, updated_frame)
+    project_workflow.approve_problem_frame(project.id)
+
+    still_stale = workflow.get(project.id)
+    assert still_stale is not None and still_stale.stale is True
+
+    recovered = workflow.confirm_search_plan(project.id)
+    assert recovered.stale is False
+    regenerated = workflow.regenerate_search_plan(project.id)
+    assert regenerated.stale is False
+    assert regenerated.stage is EvidenceStage.SEARCH_PLAN_REVIEW
